@@ -1,7 +1,6 @@
 package dev.getsotto.authenticator
 
 import android.os.Bundle
-import android.util.Base64
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.activity.compose.setContent
@@ -9,23 +8,19 @@ import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import java.security.Signature
@@ -59,13 +54,6 @@ class MainActivity : FragmentActivity() {
         } catch (_: TotpException) {
             "Invalid synthetic input was safely rejected."
         }
-        intent.getStringExtra(EXTRA_SYNTHETIC_ENVELOPE)?.let { suppliedEnvelope ->
-            snapshotEnvelope = suppliedEnvelope
-            decryptSnapshotEnvelope()
-        }
-        if (intent.getBooleanExtra(EXTRA_ENCRYPT_SYNTHETIC_SNAPSHOT, false)) {
-            encryptSnapshotFixture()
-        }
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -78,9 +66,6 @@ class MainActivity : FragmentActivity() {
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text("Sotto Authenticator native spike")
-                        if (snapshotStatus != "No snapshot operation has run.") {
-                            Text(snapshotStatus)
-                        }
                         Text("Synthetic RFC 6238 Appendix B vector")
                         Text("Unix timestamp 59 · 30-second period · 8 digits")
                         Text(code)
@@ -126,29 +111,6 @@ class MainActivity : FragmentActivity() {
                             Text("Delete synthetic keys")
                         }
                         Text(status)
-
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-                        Text("Temporary encrypted snapshot interoperability")
-                        Text(
-                            "Uses a public synthetic test key. This does not use or wrap the Android Keystore key and is not a backup format.",
-                        )
-                        OutlinedTextField(
-                            value = snapshotEnvelope,
-                            onValueChange = { snapshotEnvelope = it },
-                            label = { Text("Base64 envelope to paste or transfer") },
-                            modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = KeyboardOptions(
-                                capitalization = KeyboardCapitalization.None,
-                                autoCorrectEnabled = false,
-                            ),
-                        )
-                        Button(onClick = { encryptSnapshotFixture() }) {
-                            Text("Encrypt synthetic snapshot")
-                        }
-                        Button(onClick = { decryptSnapshotEnvelope() }) {
-                            Text("Decrypt pasted envelope")
-                        }
-                        Text(snapshotStatus, modifier = Modifier.padding(top = 8.dp))
 
                         HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
                         Text("Temporary native vault-key experiment")
@@ -201,8 +163,6 @@ class MainActivity : FragmentActivity() {
 
     private val experiment = KeystoreExperiment()
     private var status by mutableStateOf("No synthetic key has been created.")
-    private var snapshotStatus by mutableStateOf("No snapshot operation has run.")
-    private var snapshotEnvelope by mutableStateOf("")
     private val vaultExperiment = VaultKeyExperiment()
     private var vaultMode by mutableStateOf(VaultKeyMode.BIOMETRIC_PER_OPERATION)
     private var vaultHasKey by mutableStateOf(vaultExperiment.hasKey(VaultKeyMode.BIOMETRIC_PER_OPERATION))
@@ -210,34 +170,6 @@ class MainActivity : FragmentActivity() {
     private var vaultEnvelopePresent by mutableStateOf(false)
     private var vaultAuthenticationPending by mutableStateOf(false)
     private var vaultStatus by mutableStateOf("No synthetic vault operation has run.")
-    private val snapshotTestKey = ByteArray(32) { 0x11 } // gitleaks:allow -- public synthetic interoperability fixture only
-    private val snapshotTestNonce = ByteArray(12) { 0x22 } // gitleaks:allow -- public synthetic interoperability fixture only
-    private val snapshotFixture = """{"formatVersion":1,"project":"synthetic-project","instance":"synthetic-instance","label":"Synthetic test entry"}"""
-
-    private fun encryptSnapshotFixture() {
-        snapshotStatus = try {
-            val envelope = encryptTestSnapshot(snapshotTestKey, snapshotTestNonce, snapshotFixture)
-            snapshotEnvelope = Base64.encodeToString(envelope, Base64.NO_WRAP)
-            "Synthetic snapshot encrypted. Copy this envelope to iOS and decrypt it there."
-        } catch (_: Exception) {
-            "Synthetic snapshot encryption failed."
-        }
-    }
-
-    private fun decryptSnapshotEnvelope() {
-        snapshotStatus = try {
-            val envelope = Base64.decode(snapshotEnvelope, Base64.DEFAULT)
-            val plaintext = decryptTestSnapshot(snapshotTestKey, envelope)
-            if (plaintext == snapshotFixture) {
-                "Cross-platform synthetic snapshot decrypted and matched."
-            } else {
-                "Decrypted snapshot did not match the expected synthetic fixture."
-            }
-        } catch (_: Exception) {
-            "Synthetic snapshot was rejected."
-        }
-    }
-
     private fun useVaultMode(mode: VaultKeyMode) {
         vaultMode = mode
         vaultHasKey = vaultExperiment.hasKey(mode)
@@ -394,11 +326,6 @@ class MainActivity : FragmentActivity() {
         } else {
             "No synthetic AES keys were present."
         }
-    }
-
-    private companion object {
-        const val EXTRA_SYNTHETIC_ENVELOPE = "dev.getsotto.authenticator.extra.SYNTHETIC_ENVELOPE"
-        const val EXTRA_ENCRYPT_SYNTHETIC_SNAPSHOT = "dev.getsotto.authenticator.extra.ENCRYPT_SYNTHETIC_SNAPSHOT"
     }
 
     private fun createKey(mode: KeyAccessMode): String {

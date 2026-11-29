@@ -5,10 +5,7 @@ repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"
 export LC_ALL=C
 
-# The existing snapshot experiment is a separate, synthetic API used by both apps.
-expected_entry_points='func_decrypt_test_snapshot
-func_encrypt_test_snapshot
-func_generate_totp_code
+expected_entry_points='func_generate_totp_code
 func_platform_message'
 
 check_entry_points() {
@@ -27,14 +24,14 @@ check_target() {
   dependencies="$(cargo tree --locked -p authenticator-bridge --target "$target" \
     --edges normal --prefix depth --format ' {p} [{f}]')"
   # UniFFI already brings in tempfile. Only the bridge's direct use is test-only.
-  if grep -E '^([0-9]+ (bip39|rusqlite|libsqlite3-sys)|1 tempfile) ' <<< "$dependencies"; then
-    echo "Portable vault test dependency in $target" >&2
+  if grep -E '^([0-9]+ (aes-gcm|bip39|rusqlite|libsqlite3-sys)|1 tempfile) ' <<< "$dependencies"; then
+    echo "Vault or snapshot fixture dependency in $target" >&2
     return 1
   fi
 
-  # The mobile bridge uses these crates too. Keep the fixture-only features out.
+  # Keep fixture-only features out of dependencies shared with the mobile bridge.
   if grep -E \
-    -e '^[0-9]+ (aes|aes-gcm|sha2) v[^ ]+ \[([^]]*,)?zeroize(,|])' \
+    -e '^[0-9]+ (aes|sha2) v[^ ]+ \[([^]]*,)?zeroize(,|])' \
     -e '^[0-9]+ serde v[^ ]+ \[([^]]*,)?rc(,|])' \
     -e '^[0-9]+ zeroize v[^ ]+ \[([^]]*,)?serde(,|])' <<< "$dependencies"; then
     echo "Portable vault test dependency feature in $target" >&2
@@ -45,8 +42,8 @@ check_target() {
     echo "Missing bridge build inputs for $target. Run the native build scripts first." >&2
     return 1
   fi
-  if grep -E '/authenticator-bridge/src/portable_vault(\.rs|/)' "$build_inputs"; then
-    echo "Portable vault source compiled for $target" >&2
+  if grep -E '/authenticator-bridge/src/(portable_vault(\.rs|/)|snapshot_fixture\.rs)' "$build_inputs"; then
+    echo "Vault or snapshot fixture source compiled for $target" >&2
     return 1
   fi
 
