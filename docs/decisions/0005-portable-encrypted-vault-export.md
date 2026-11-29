@@ -36,6 +36,12 @@ production backup format. This proposal does not promote that test API.
   salt, data key and nonces internally using the operating system's secure
   random source. Restrict fixed inputs to synthetic fixtures.
 - Use strict UTF-8 JSON with duplicate member rejection and schema validation.
+  Allow only space, tab, line feed and carriage return as JSON whitespace.
+  Reject a leading byte order mark. Compare member names after decoding
+  escapes and reject unpaired UTF-16 surrogates in escaped strings.
+  Numeric fields must use the decimal token `0` or a nonzero ASCII digit
+  followed by zero or more ASCII digits, within each field's schema range.
+  Reject signs (including `-0`), fractions and exponents.
   Version the payload schema independently of the envelope. Keep all vault
   records and metadata encrypted. Leave the envelope unpadded for the first
   format, which exposes the format identifier and encoded vault size.
