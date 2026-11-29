@@ -83,6 +83,10 @@ cryptographic and platform review. [ADR 0005](../decisions/0005-portable-encrypt
   That test saves the 8,192-entry vault as a file at the provisional envelope
   limit. Before confirmation, the destination still has no active vault or
   counter.
+  The SQLite fixture also distinguishes an empty destination from a
+  different active vault. A regular confirmation leaves the different
+  vault and counter history intact. Replacing it with an older or equal
+  export requires acknowledgement of both replacement and rollback.
   Invalid file imports into a populated database preserve its existing
   records, counter and revision after reopening.
   The host fixture finishes file reads and authentication before taking a
