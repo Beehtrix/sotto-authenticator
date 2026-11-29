@@ -115,10 +115,10 @@ cryptographic and platform review. [ADR 0005](../decisions/0005-portable-encrypt
   and an invalid phrase. A valid but wrong phrase and either authentication
   failure produce the same outcome. Client messages still need review.
   [Preview errors](../../crates/authenticator-bridge/src/portable_vault/restore.rs)
-- **Release boundary.** The mobile artefact and binding checks showed that
-  the portable vault prototype stayed in Rust tests. The existing native
-  snapshot and TOTP bindings provide source evidence of where keys and
-  plaintext can be copied. [Release boundary findings](portable-vault-release-boundary.md)
+- **Release boundary.** The mobile artefact and binding checks cover
+  exclusion of the portable vault and retired snapshot fixtures. The TOTP
+  bindings show where inputs can be copied across the bridge.
+  [Release boundary findings](portable-vault-release-boundary.md)
 - **Decoded record text.** The prototype wraps owned, decoded project and
   instance names and entry labels in clearing buffers. Those allocations
   clear on drop, including when a preview is discarded. The decoder checks
