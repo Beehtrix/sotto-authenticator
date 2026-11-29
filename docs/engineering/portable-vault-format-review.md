@@ -7,6 +7,12 @@ cryptographic and platform review. [ADR 0005](../decisions/0005-portable-encrypt
 
 ## Evidence available
 
+- **JSON acceptance.** The shared [payload cases](../../crates/authenticator-bridge/src/portable_vault/fixtures/payload-json-cases.json)
+  record the expected handling of numeric tokens, whitespace, escaped
+  duplicate names and surrogate escapes. The Rust check seals each JSON
+  input before opening and validating it. The Node.js envelope check treats
+  the decrypted payload as bytes.
+
 - **Interoperability.** A standalone Node.js writer and Python reader agreed
   on all 53 synthetic cases. These included empty and populated vaults, size
   limits, malformed authenticated JSON and an alternate wrapping record for

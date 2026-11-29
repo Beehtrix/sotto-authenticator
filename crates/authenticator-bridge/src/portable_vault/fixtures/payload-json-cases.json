@@ -1,0 +1,82 @@
+[
+  {
+    "name": "zero timestamp",
+    "plaintext": "{\"formatVersion\":1,\"vaultId\":\"00000000000000000000000000000000\",\"exportCounter\":1,\"issuedAt\":0,\"projects\":[]}",
+    "valid": true
+  },
+  {
+    "name": "largest supported timestamp",
+    "plaintext": "{\"formatVersion\":1,\"vaultId\":\"00000000000000000000000000000000\",\"exportCounter\":1,\"issuedAt\":9007199254740991,\"projects\":[]}",
+    "valid": true
+  },
+  {
+    "name": "negative zero",
+    "plaintext": "{\"formatVersion\":1,\"vaultId\":\"00000000000000000000000000000000\",\"exportCounter\":1,\"issuedAt\":-0,\"projects\":[]}",
+    "valid": false
+  },
+  {
+    "name": "negative integer",
+    "plaintext": "{\"formatVersion\":1,\"vaultId\":\"00000000000000000000000000000000\",\"exportCounter\":1,\"issuedAt\":-1,\"projects\":[]}",
+    "valid": false
+  },
+  {
+    "name": "explicit plus sign",
+    "plaintext": "{\"formatVersion\":1,\"vaultId\":\"00000000000000000000000000000000\",\"exportCounter\":1,\"issuedAt\":+0,\"projects\":[]}",
+    "valid": false
+  },
+  {
+    "name": "fraction",
+    "plaintext": "{\"formatVersion\":1,\"vaultId\":\"00000000000000000000000000000000\",\"exportCounter\":1,\"issuedAt\":0.0,\"projects\":[]}",
+    "valid": false
+  },
+  {
+    "name": "exponent",
+    "plaintext": "{\"formatVersion\":1,\"vaultId\":\"00000000000000000000000000000000\",\"exportCounter\":1,\"issuedAt\":0e0,\"projects\":[]}",
+    "valid": false
+  },
+  {
+    "name": "leading zero",
+    "plaintext": "{\"formatVersion\":1,\"vaultId\":\"00000000000000000000000000000000\",\"exportCounter\":1,\"issuedAt\":00,\"projects\":[]}",
+    "valid": false
+  },
+  {
+    "name": "timestamp above the supported range",
+    "plaintext": "{\"formatVersion\":1,\"vaultId\":\"00000000000000000000000000000000\",\"exportCounter\":1,\"issuedAt\":9007199254740992,\"projects\":[]}",
+    "valid": false
+  },
+  {
+    "name": "JSON whitespace",
+    "plaintext": " \t\r\n{\"formatVersion\":1,\"vaultId\":\"00000000000000000000000000000000\",\"exportCounter\":1,\"issuedAt\":0,\"projects\":[]}\r\n",
+    "valid": true
+  },
+  {
+    "name": "non-JSON whitespace",
+    "plaintext": "\u00a0{\"formatVersion\":1,\"vaultId\":\"00000000000000000000000000000000\",\"exportCounter\":1,\"issuedAt\":0,\"projects\":[]}",
+    "valid": false
+  },
+  {
+    "name": "leading byte order mark",
+    "plaintext": "\ufeff{\"formatVersion\":1,\"vaultId\":\"00000000000000000000000000000000\",\"exportCounter\":1,\"issuedAt\":0,\"projects\":[]}",
+    "valid": false
+  },
+  {
+    "name": "escaped duplicate member",
+    "plaintext": "{\"formatVersion\":1,\"vaultId\":\"00000000000000000000000000000000\",\"exportCounter\":1,\"issuedAt\":0,\"issued\\u0041t\":0,\"projects\":[]}",
+    "valid": false
+  },
+  {
+    "name": "escaped surrogate pair",
+    "plaintext": "{\"formatVersion\":1,\"vaultId\":\"00000000000000000000000000000000\",\"exportCounter\":1,\"issuedAt\":0,\"projects\":[{\"id\":\"00000000000000000000000000000001\",\"name\":\"p\",\"instances\":[{\"id\":\"00000000000000000000000000000001\",\"name\":\"i\",\"entries\":[{\"id\":\"00000000000000000000000000000001\",\"label\":\"\\uD83D\\uDE00\"}]}]}]}",
+    "valid": true
+  },
+  {
+    "name": "lone high surrogate",
+    "plaintext": "{\"formatVersion\":1,\"vaultId\":\"00000000000000000000000000000000\",\"exportCounter\":1,\"issuedAt\":0,\"projects\":[{\"id\":\"00000000000000000000000000000001\",\"name\":\"p\",\"instances\":[{\"id\":\"00000000000000000000000000000001\",\"name\":\"i\",\"entries\":[{\"id\":\"00000000000000000000000000000001\",\"label\":\"\\uD83D\"}]}]}]}",
+    "valid": false
+  },
+  {
+    "name": "lone low surrogate",
+    "plaintext": "{\"formatVersion\":1,\"vaultId\":\"00000000000000000000000000000000\",\"exportCounter\":1,\"issuedAt\":0,\"projects\":[{\"id\":\"00000000000000000000000000000001\",\"name\":\"p\",\"instances\":[{\"id\":\"00000000000000000000000000000001\",\"name\":\"i\",\"entries\":[{\"id\":\"00000000000000000000000000000001\",\"label\":\"\\uDE00\"}]}]}]}",
+    "valid": false
+  }
+]

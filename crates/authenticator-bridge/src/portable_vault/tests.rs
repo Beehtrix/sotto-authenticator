@@ -301,6 +301,34 @@ fn validates_authenticated_json_before_returning_a_vault() {
 }
 
 #[test]
+fn enforces_the_shared_json_rules_after_authentication() {
+    #[derive(serde::Deserialize)]
+    struct PayloadCase {
+        name: String,
+        plaintext: String,
+        valid: bool,
+    }
+
+    let cases: Vec<PayloadCase> =
+        serde_json::from_str(include_str!("fixtures/payload-json-cases.json")).unwrap();
+    let entropy = node_entropy();
+    for case in cases {
+        let envelope = seal(
+            case.plaintext.as_bytes(),
+            &entropy,
+            ExportRandomness::generate().unwrap(),
+        )
+        .unwrap();
+        let expected = if case.valid {
+            None
+        } else {
+            Some(ExportError::InvalidPayload)
+        };
+        assert_eq!(open(&envelope, &entropy).err(), expected, "{}", case.name);
+    }
+}
+
+#[test]
 fn accepts_json_whitespace_and_checks_the_provisional_metadata_rules() {
     let entropy = node_entropy();
     let vault_id = "abcdef0123456789abcdef0123456789";
