@@ -709,7 +709,7 @@ fn independent_database_connections_reserve_distinct_counters() {
 
 #[test]
 fn fresh_store_and_an_unrelated_vault_have_independent_history() {
-    use super::restore::RestoreHistory;
+    use super::restore::{RestoreHistory, RestoreTarget};
 
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("vault.sqlite");
@@ -719,16 +719,34 @@ fn fresh_store_and_an_unrelated_vault_have_independent_history() {
     let second = restore_fixture(other_id, 3, 2);
     let mut db = initialise_database(&path).unwrap();
 
-    for incoming in [&first, &second] {
-        let pending = PendingFixtureRestore::prepare(&mut db, incoming).unwrap();
-        assert_eq!(pending.preview().history, RestoreHistory::NoLocalHistory);
-        pending
-            .confirm(&mut db, RestoreConfirmation::Replace)
-            .unwrap();
-    }
+    let pending = PendingFixtureRestore::prepare(&mut db, &first).unwrap();
+    assert_eq!(pending.preview().target, RestoreTarget::Empty);
+    assert_eq!(pending.preview().history, RestoreHistory::NoLocalHistory);
+    pending
+        .confirm(&mut db, RestoreConfirmation::Replace)
+        .unwrap();
+
+    let pending = PendingFixtureRestore::prepare(&mut db, &second).unwrap();
+    assert_eq!(pending.preview().target, RestoreTarget::DifferentVault);
+    assert_eq!(pending.preview().history, RestoreHistory::NoLocalHistory);
+    assert!(matches!(
+        pending.confirm(&mut db, RestoreConfirmation::Replace),
+        Err(FixtureError::Confirm(
+            ConfirmError::DifferentVaultAcknowledgementRequired
+        ))
+    ));
     drop(db);
 
     let mut db = open_database(&path).unwrap();
+    let unchanged = load_state(&db, Some(other_id)).unwrap();
+    assert!(unchanged.active() == Some(&first));
+    assert_eq!(unchanged.highest_counter(other_id), None);
+    assert_eq!(persisted_counter(&db, FIXTURE_VAULT_ID), 9);
+    PendingFixtureRestore::prepare(&mut db, &second)
+        .unwrap()
+        .confirm(&mut db, RestoreConfirmation::ReplaceDifferentVault)
+        .unwrap();
+
     let tx = db.transaction().unwrap();
     write_counter(&tx, unrelated_id, 25).unwrap();
     tx.commit().unwrap();
@@ -743,11 +761,29 @@ fn fresh_store_and_an_unrelated_vault_have_independent_history() {
 
     let pending = PendingFixtureRestore::prepare(&mut db, &first).unwrap();
     assert_eq!(pending.preview().history, RestoreHistory::OlderOrEqual);
+    assert_eq!(pending.preview().target, RestoreTarget::DifferentVault);
+    assert!(matches!(
+        pending.confirm(&mut db, RestoreConfirmation::ReplaceDifferentVault),
+        Err(FixtureError::Confirm(
+            ConfirmError::RollbackAcknowledgementRequired
+        ))
+    ));
+    let pending = PendingFixtureRestore::prepare(&mut db, &first).unwrap();
+    assert!(matches!(
+        pending.confirm(&mut db, RestoreConfirmation::ReplaceOlderOrEqual),
+        Err(FixtureError::Confirm(
+            ConfirmError::DifferentVaultAcknowledgementRequired
+        ))
+    ));
     let preview_state = load_state(&db, Some(FIXTURE_VAULT_ID)).unwrap();
     assert_eq!(preview_state.highest_counter(other_id), Some(3));
     assert_eq!(preview_state.highest_counter(unrelated_id), None);
-    pending
-        .confirm(&mut db, RestoreConfirmation::ReplaceOlderOrEqual)
+    PendingFixtureRestore::prepare(&mut db, &first)
+        .unwrap()
+        .confirm(
+            &mut db,
+            RestoreConfirmation::ReplaceDifferentVaultOlderOrEqual,
+        )
         .unwrap();
     assert_eq!(persisted_counter(&db, unrelated_id), 25);
     assert_eq!(persisted_counter(&db, other_id), 3);

@@ -47,8 +47,12 @@ production backup format. This proposal does not promote that test API.
   payload. Show the date and counter at preview. Require explicit confirmation
   before replacing a vault and warn if the counter is at or below the
   highest previously observed counter for that vault. Store the replacement
-  and counter together. A fresh device has no local history for comparison,
-  and disconnected devices can produce divergent export histories.
+  and counter together. Show whether the destination is empty, contains the
+  same vault, or contains a different vault. Before replacing a different
+  vault, require explicit acknowledgement that its local entries will be
+  replaced. Require both acknowledgements when the incoming counter also
+  triggers a rollback warning. A fresh device has no local history for
+  comparison, and disconnected devices can produce divergent export histories.
 - Keep core secret buffers under Rust ownership with clearing on drop. Limit
   what crosses the native bridge to the inputs and preview fields each screen
   needs. Treat clearing in native UI, library and operating system copies as
