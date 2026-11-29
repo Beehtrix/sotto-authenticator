@@ -1,5 +1,8 @@
 # Cross-platform encrypted snapshot spike
 
+The native experiment and its smoke script have been retired. This note
+records the earlier checks. The SOT1 fixture lives in Rust test builds.
+
 **Status:** temporary engineering experiment; not a production format.
 
 This document records a synthetic snapshot envelope used to exercise the Rust

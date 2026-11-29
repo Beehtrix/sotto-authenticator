@@ -11,9 +11,9 @@ whole project-aware vault between supported platforms without a Sotto account
 or service. Local device keys cannot provide that portability. The export
 format must also remain implementable by future desktop and CLI clients.
 
-The existing `SOT1` snapshot is an interoperability spike for synthetic test
-data. It accepts a caller-supplied key and nonce and is explicitly not a
-production backup format. This proposal does not promote that test API.
+The retired `SOT1` interoperability spike used a caller-supplied key and
+nonce with synthetic data. Its implementation and fixtures live in Rust
+test builds. [Snapshot interoperability findings](../engineering/cross-platform-encrypted-snapshot.md)
 
 ## Proposed direction
 
