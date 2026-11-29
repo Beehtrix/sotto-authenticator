@@ -841,7 +841,7 @@ fn recovery_rotation_preserves_old_exports_and_local_history() {
 
 #[test]
 fn confirms_a_replacement_and_records_its_counter() {
-    use restore::{RestoreConfirmation, RestoreState};
+    use restore::{ConfirmError, RestoreConfirmation, RestoreState, RestoreTarget};
 
     let id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let other_id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -852,11 +852,18 @@ fn confirms_a_replacement_and_records_its_counter() {
     let phrase = synthetic_recovery_phrase(&entropy);
     let envelope = export(&incoming, &entropy).unwrap();
     let pending = state.prepare_restore(envelope.as_slice(), &phrase).unwrap();
+    assert_eq!(pending.preview().target, RestoreTarget::DifferentVault);
+    assert_eq!(
+        pending.confirm(&mut state, RestoreConfirmation::Replace),
+        Err(ConfirmError::DifferentVaultAcknowledgementRequired)
+    );
     assert_eq!(state.active().unwrap().vault_id, other_id);
     assert_eq!(state.highest_counter(id), None);
 
-    pending
-        .confirm(&mut state, RestoreConfirmation::Replace)
+    state
+        .prepare_restore(envelope.as_slice(), &phrase)
+        .unwrap()
+        .confirm(&mut state, RestoreConfirmation::ReplaceDifferentVault)
         .unwrap();
     assert!(state.active() == Some(&incoming));
     assert_eq!(state.highest_counter(id), Some(7));

@@ -17,11 +17,19 @@ pub(super) enum RestoreHistory {
     HigherCounterFreshnessUnknown,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum RestoreTarget {
+    Empty,
+    SameVault,
+    DifferentVault,
+}
+
 pub(super) struct RestorePreview {
     pub(super) vault_id: String,
     pub(super) issued_at: u64,
     pub(super) export_counter: u64,
     pub(super) history: RestoreHistory,
+    pub(super) target: RestoreTarget,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -52,12 +60,15 @@ impl From<ExportError> for PreviewError {
 pub(super) enum RestoreConfirmation {
     Replace,
     ReplaceOlderOrEqual,
+    ReplaceDifferentVault,
+    ReplaceDifferentVaultOlderOrEqual,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum ConfirmError {
     PreviewChanged,
     RollbackAcknowledgementRequired,
+    DifferentVaultAcknowledgementRequired,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -245,6 +256,11 @@ impl RestoreState {
         AuthenticatedExport(vault): AuthenticatedExport,
     ) -> PendingRestore {
         let known_counter = self.highest_counter(&vault.vault_id);
+        let target = match &self.active {
+            None => RestoreTarget::Empty,
+            Some(active) if active.vault_id == vault.vault_id => RestoreTarget::SameVault,
+            Some(_) => RestoreTarget::DifferentVault,
+        };
         let history = match known_counter {
             None => RestoreHistory::NoLocalHistory,
             Some(counter) if vault.export_counter <= counter => RestoreHistory::OlderOrEqual,
@@ -255,6 +271,7 @@ impl RestoreState {
             issued_at: vault.issued_at,
             export_counter: vault.export_counter,
             history,
+            target,
         };
         PendingRestore {
             vault,
@@ -309,8 +326,21 @@ impl PendingRestore {
         self,
         confirmation: RestoreConfirmation,
     ) -> Result<(SyntheticVault, u64), ConfirmError> {
+        if self.preview.target == RestoreTarget::DifferentVault
+            && !matches!(
+                confirmation,
+                RestoreConfirmation::ReplaceDifferentVault
+                    | RestoreConfirmation::ReplaceDifferentVaultOlderOrEqual
+            )
+        {
+            return Err(ConfirmError::DifferentVaultAcknowledgementRequired);
+        }
         if self.preview.history == RestoreHistory::OlderOrEqual
-            && confirmation != RestoreConfirmation::ReplaceOlderOrEqual
+            && !matches!(
+                confirmation,
+                RestoreConfirmation::ReplaceOlderOrEqual
+                    | RestoreConfirmation::ReplaceDifferentVaultOlderOrEqual
+            )
         {
             return Err(ConfirmError::RollbackAcknowledgementRequired);
         }
