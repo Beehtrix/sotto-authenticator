@@ -29,6 +29,11 @@ The Android app can be launched on a connected emulator with `adb install -r app
 
 Generated bindings are committed for review and reproducible native builds. Regenerate them only through the script. Native libraries and build outputs are generated locally and are not committed.
 
+The Verify workflow runs the Rust suite, formatting and lint checks, and the
+public Node.js vectors on pull requests and pushes to `main`. Its macOS job
+also checks that bindings regenerate without a diff and inspects both iOS
+slices and both Android ABIs for fixture code and unexpected bridge symbols.
+
 After regenerating bindings and running both Rust mobile build scripts, run
 `./scripts/check-portable-vault-release.sh` to check that the provisional
 portable vault stays in Rust test builds. See the
