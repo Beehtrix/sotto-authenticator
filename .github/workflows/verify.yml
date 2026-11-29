@@ -46,7 +46,7 @@ jobs:
           persist-credentials: false
       - name: Install Android build tools
         run: |
-          sdkmanager "ndk;27.1.12297006"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.1.12297006"
           cargo install cargo-ndk --version 4.1.2 --locked
       - name: Regenerate and compare bindings
         run: |
