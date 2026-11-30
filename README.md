@@ -34,6 +34,11 @@ public Node.js vectors on pull requests and pushes to `main`. Its macOS job
 also checks that bindings regenerate without a diff and inspects both iOS
 slices and both Android ABIs for fixture code and unexpected bridge symbols.
 
+The Rust dependency audit checks `Cargo.lock` against RustSec on pull requests,
+pushes to `main` and once a week. Known vulnerabilities fail the check.
+Maintenance warnings appear in the job log. To repeat the scan locally, run
+`cargo audit --file Cargo.lock` with cargo-audit 0.23.0.
+
 After regenerating bindings and running both Rust mobile build scripts, run
 `./scripts/check-portable-vault-release.sh` to check that the provisional
 portable vault stays in Rust test builds. See the
