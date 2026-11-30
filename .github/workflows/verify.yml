@@ -48,6 +48,20 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.1.12297006"
           cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Check required binding files exist
+        run: |
+          if [ ! -f "apps/ios/Authenticator/Generated/authenticator_bridge.swift" ] || \
+             [ ! -f "apps/ios/Authenticator/Generated/authenticator_bridgeFFI.h" ] || \
+             [ ! -f "apps/ios/Authenticator/Generated/authenticator_bridgeFFI.modulemap" ] || \
+             [ ! -f "apps/android/app/src/main/java/dev/getsotto/authenticator/authenticator_bridge.kt" ]; then
+            echo "Error: Required binding files are missing from this PR"
+            echo "The following files must be present:"
+            echo "  - apps/ios/Authenticator/Generated/authenticator_bridge.swift"
+            echo "  - apps/ios/Authenticator/Generated/authenticator_bridgeFFI.h"
+            echo "  - apps/ios/Authenticator/Generated/authenticator_bridgeFFI.modulemap"
+            echo "  - apps/android/app/src/main/java/dev/getsotto/authenticator/authenticator_bridge.kt"
+            exit 1
+          fi
       - name: Regenerate and compare bindings
         run: |
           ./scripts/generate-bindings.sh
