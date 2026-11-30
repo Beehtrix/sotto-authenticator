@@ -74,6 +74,61 @@ fn a_reentered_recovery_phrase_opens_a_synthetic_export() {
 }
 
 #[test]
+fn indexed_phrase_previews_the_same_export_as_phrase_text() {
+    use restore::{AuthenticatedExport, RestoreHistory, RestoreState, RestoreTarget};
+
+    let envelope = HEXLOWER.decode(NODE_ENVELOPE.as_bytes()).unwrap();
+    let entropy = node_entropy();
+    let indices: Vec<u16> = bip39::Mnemonic::from_entropy(&entropy[..])
+        .unwrap()
+        .word_indices()
+        .map(|index| index as u16)
+        .collect();
+    let state = RestoreState::new(None, Default::default());
+    let from_text = state
+        .prepare_restore(envelope.as_slice(), &synthetic_recovery_phrase(&entropy))
+        .unwrap();
+    let incoming = AuthenticatedExport::read_from_word_indices(envelope.as_slice(), &indices)
+        .expect("open the public synthetic export");
+    let from_indices = state.prepare_authenticated_restore(incoming);
+    let preview = from_indices.preview();
+
+    assert_eq!(preview.vault_id, from_text.preview().vault_id);
+    assert_eq!(preview.issued_at, from_text.preview().issued_at);
+    assert_eq!(preview.export_counter, from_text.preview().export_counter);
+    assert_eq!(preview.history, RestoreHistory::NoLocalHistory);
+    assert_eq!(preview.target, RestoreTarget::Empty);
+    assert!(state.active().is_none());
+}
+
+#[test]
+fn indexed_restore_distinguishes_invalid_entry_from_a_valid_wrong_phrase() {
+    use restore::{AuthenticatedExport, PreviewError};
+    use std::io::{self, Read};
+
+    struct Unreadable;
+
+    impl Read for Unreadable {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            panic!("invalid word indices must be rejected before the file is read");
+        }
+    }
+
+    let mut indices = [0; 24];
+    assert_eq!(
+        AuthenticatedExport::read_from_word_indices(Unreadable, &indices).err(),
+        Some(PreviewError::InvalidPhrase)
+    );
+    // The public zero-entropy phrase has a valid checksum and different entropy.
+    indices[23] = 102;
+    let envelope = HEXLOWER.decode(NODE_ENVELOPE.as_bytes()).unwrap();
+    assert_eq!(
+        AuthenticatedExport::read_from_word_indices(envelope.as_slice(), &indices).err(),
+        Some(PreviewError::CannotOpen)
+    );
+}
+
+#[test]
 fn matches_independent_envelope_and_key_derivation() {
     let expected = HEXLOWER.decode(NODE_ENVELOPE.as_bytes()).unwrap();
     let entropy = node_entropy();
