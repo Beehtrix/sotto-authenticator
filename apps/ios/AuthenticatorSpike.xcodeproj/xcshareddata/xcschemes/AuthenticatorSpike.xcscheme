@@ -50,6 +50,17 @@
                ReferencedContainer = "container:AuthenticatorSpike.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "B96B60FF94BFDDDF62050E0A"
+               BuildableName = "VaultKeyTests.xctest"
+               BlueprintName = "VaultKeyTests"
+               ReferencedContainer = "container:AuthenticatorSpike.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <CommandLineArguments>
       </CommandLineArguments>

@@ -16,13 +16,25 @@
 		9C30EDE3077AD7D333A116E1 /* VaultKeyExperiment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3898E127007E3C5D9C5C56FD /* VaultKeyExperiment.swift */; };
 		B3048C97AC6D98E001612A4D /* VerifiedDocumentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B609F91C773FEEBC106432F7 /* VerifiedDocumentTests.swift */; };
 		BBD84968578597F1CBB2725D /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFE256014C46BCA67C2179AF /* ContentView.swift */; };
+		C132186C28C237BA57657252 /* VaultKeyExperimentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00535EAF1B1736C67F41D49E /* VaultKeyExperimentTests.swift */; };
 		C68A56B5EB81C976BB79C17E /* VerifiedDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = C23316B1F1515148E157085C /* VerifiedDocument.swift */; };
 		EE206A4E3D701942096BEFE6 /* AuthenticatorCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = B3C6C4A46B6C4E065D5D4444 /* AuthenticatorCore.xcframework */; };
 		EF0CF91D4D238A535AE50F44 /* AuthenticatorSpikeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8700FBDD94251292D90755DB /* AuthenticatorSpikeApp.swift */; };
 		FBF80DD02BF18304E1CD48D5 /* VerifiedDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = C23316B1F1515148E157085C /* VerifiedDocument.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		715AABF02A25A15FE6C3110D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 24F0CD2054B8E68864D03522 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0DC08A9EA2546A9840ED1005;
+			remoteInfo = AuthenticatorSpike;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
+		00535EAF1B1736C67F41D49E /* VaultKeyExperimentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultKeyExperimentTests.swift; sourceTree = "<group>"; };
 		13088C350EB4FF76681BDC2D /* authenticator_bridgeFFI.modulemap */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.module-map"; path = authenticator_bridgeFFI.modulemap; sourceTree = "<group>"; };
 		2F87972DE07373444128E08B /* LocalVaultDirectoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalVaultDirectoryTests.swift; sourceTree = "<group>"; };
 		3898E127007E3C5D9C5C56FD /* VaultKeyExperiment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultKeyExperiment.swift; sourceTree = "<group>"; };
@@ -37,6 +49,7 @@
 		BFE256014C46BCA67C2179AF /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		C23316B1F1515148E157085C /* VerifiedDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VerifiedDocument.swift; sourceTree = "<group>"; };
 		F035DB40393573393743301E /* AuthenticatorSpike.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AuthenticatorSpike.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F0A5C5AAD8166A3041223236 /* VaultKeyTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VaultKeyTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F9FD8B68AF86A74F57B5C43B /* ProtectedKeyExperiment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedKeyExperiment.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -73,10 +86,19 @@
 			isa = PBXGroup;
 			children = (
 				9F282ACBFE94144C2BFDA1BE /* Authenticator */,
+				9391BCC5CCD24685F98A573D /* KeychainTests */,
 				203DB9D4B0D18169AF04739A /* Tests */,
 				3200BD572A7F0D250A9F8667 /* Frameworks */,
 				A86782B1382DC169A972F688 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		9391BCC5CCD24685F98A573D /* KeychainTests */ = {
+			isa = PBXGroup;
+			children = (
+				00535EAF1B1736C67F41D49E /* VaultKeyExperimentTests.swift */,
+			);
+			path = KeychainTests;
 			sourceTree = "<group>";
 		};
 		9F282ACBFE94144C2BFDA1BE /* Authenticator */ = {
@@ -98,6 +120,7 @@
 			isa = PBXGroup;
 			children = (
 				F035DB40393573393743301E /* AuthenticatorSpike.app */,
+				F0A5C5AAD8166A3041223236 /* VaultKeyTests.xctest */,
 				8540B1204E40071BFC577755 /* VerifiedDocumentTests.xctest */,
 			);
 			name = Products;
@@ -151,6 +174,24 @@
 			productReference = 8540B1204E40071BFC577755 /* VerifiedDocumentTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		B96B60FF94BFDDDF62050E0A /* VaultKeyTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 42012C77BD0E938040074DE9 /* Build configuration list for PBXNativeTarget "VaultKeyTests" */;
+			buildPhases = (
+				5EA524C5BE2F58D7F1411D61 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				CFFA60B74F3825A546292FE2 /* PBXTargetDependency */,
+			);
+			name = VaultKeyTests;
+			packageProductDependencies = (
+			);
+			productName = VaultKeyTests;
+			productReference = F0A5C5AAD8166A3041223236 /* VaultKeyTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -178,11 +219,20 @@
 			targets = (
 				0DC08A9EA2546A9840ED1005 /* AuthenticatorSpike */,
 				33A6144528875564CAD92067 /* VerifiedDocumentTests */,
+				B96B60FF94BFDDDF62050E0A /* VaultKeyTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXSourcesBuildPhase section */
+		5EA524C5BE2F58D7F1411D61 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C132186C28C237BA57657252 /* VaultKeyExperimentTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		C3A9B60B382BE4EE0368AFBF /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -210,6 +260,14 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		CFFA60B74F3825A546292FE2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0DC08A9EA2546A9840ED1005 /* AuthenticatorSpike */;
+			targetProxy = 715AABF02A25A15FE6C3110D /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		026470E2E780BE0B327B819F /* Release */ = {
@@ -419,6 +477,44 @@
 			};
 			name = Debug;
 		};
+		A3255FEE98F44415C7DCFC10 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/Authenticator/Generated/authenticator_bridgeFFI.modulemap";
+				PRODUCT_BUNDLE_IDENTIFIER = dev.getsotto.authenticator.VaultKeyTests;
+				SDKROOT = iphoneos;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Authenticator/Generated";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SottoAuthenticatorSpike.app/SottoAuthenticatorSpike";
+			};
+			name = Debug;
+		};
+		DA3D8E943F9D7BB782FA995D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/Authenticator/Generated/authenticator_bridgeFFI.modulemap";
+				PRODUCT_BUNDLE_IDENTIFIER = dev.getsotto.authenticator.VaultKeyTests;
+				SDKROOT = iphoneos;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Authenticator/Generated";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SottoAuthenticatorSpike.app/SottoAuthenticatorSpike";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -436,6 +532,15 @@
 			buildConfigurations = (
 				6F4CBB254876427457099BE1 /* Debug */,
 				7B5C980EC64F669F01AC0266 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		42012C77BD0E938040074DE9 /* Build configuration list for PBXNativeTarget "VaultKeyTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A3255FEE98F44415C7DCFC10 /* Debug */,
+				DA3D8E943F9D7BB782FA995D /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
