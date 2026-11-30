@@ -4,6 +4,7 @@ struct ContentView: View {
     @StateObject private var experiment = ProtectedKeyExperiment()
     @StateObject private var vaultExperiment = VaultKeyExperiment()
 
+    @State private var showingRecoveryPhrasePreview = false
     @State private var preparingDirectory = false
     @State private var directoryStatus = ""
 
@@ -11,6 +12,12 @@ struct ContentView: View {
         ScrollView {
             VStack(spacing: 20) {
             DocumentSaveExperiment()
+            Button("Preview recovery phrase protection") {
+                showingRecoveryPhrasePreview = true
+            }
+            .sheet(isPresented: $showingRecoveryPhrasePreview) {
+                RecoveryPhrasePreview()
+            }
             Button("Check private vault backup setting") {
                 preparingDirectory = true
                 directoryStatus = ""
