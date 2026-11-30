@@ -8,6 +8,9 @@ schemes:
     build:
       targets:
         AuthenticatorSpike: all
+    test:
+      targets:
+        - VerifiedDocumentTests
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -32,3 +35,12 @@ targets:
     dependencies:
       - framework: ../../build/ios/AuthenticatorCore.xcframework
         embed: false
+  VerifiedDocumentTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Authenticator/VerifiedDocument.swift
+      - path: Tests
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
