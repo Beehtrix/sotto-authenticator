@@ -33,6 +33,11 @@ string and reopens the saved document. It reports success once the length and SH
 digest match. This checks the bytes available from the provider at that moment.
 Cloud upload and recovery on another device require separate verification.
 
+The Android app opts out of system backup. On Android 12 and later it also
+excludes its app storage from cloud backup and Android-to-Android transfer.
+A device-bound Keystore key stays on the original device. Documents saved
+through the system picker are managed by the chosen provider.
+
 Generated bindings are committed for review and reproducible native builds. Regenerate them only through the script. Native libraries and build outputs are generated locally and are not committed.
 
 The Verify workflow runs the Rust suite, formatting and lint checks, and the
