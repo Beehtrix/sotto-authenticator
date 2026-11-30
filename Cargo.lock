@@ -125,6 +125,7 @@ dependencies = [
  "aes-gcm",
  "bip39",
  "data-encoding",
+ "getrandom 0.4.3",
  "hmac",
  "rusqlite",
  "serde",

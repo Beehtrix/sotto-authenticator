@@ -1,11 +1,9 @@
 //! Synthetic implementation of the provisional portable vault envelope in ADR 0005.
 //! This module is compiled for Rust tests only, with no native bridge entry point.
 
-use aes_gcm::aead::{
-    rand_core::{Error as RandomError, RngCore},
-    AeadInPlace, KeyInit, OsRng,
-};
+use aes_gcm::aead::{AeadInPlace, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce, Tag};
+use getrandom::Error as RandomError;
 use hmac::{Hmac, KeyInit as HmacKeyInit, Mac};
 use sha2::Sha256;
 
@@ -49,8 +47,7 @@ struct ExportRandomness {
 
 impl ExportRandomness {
     fn generate() -> Result<Self, ExportError> {
-        let mut rng = OsRng;
-        Self::from_source(|bytes| rng.try_fill_bytes(bytes))
+        Self::from_source(getrandom::fill)
     }
 
     fn from_source(
