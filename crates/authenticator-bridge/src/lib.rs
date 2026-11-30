@@ -183,6 +183,20 @@ mod tests {
     }
 
     #[test]
+    fn totp_hmac_hash_cores_clear_on_drop() {
+        use hmac::EagerHash;
+        use sha1::Sha1;
+        use sha2::{Sha256, Sha512};
+        use zeroize::ZeroizeOnDrop;
+
+        fn requires_clearing_core<D: EagerHash<Core: ZeroizeOnDrop>>() {}
+
+        requires_clearing_core::<Sha1>();
+        requires_clearing_core::<Sha256>();
+        requires_clearing_core::<Sha512>();
+    }
+
+    #[test]
     fn matches_rfc_6238_appendix_b_vectors() {
         let sha1_seed = b"12345678901234567890";
         let sha256_seed = b"12345678901234567890123456789012";

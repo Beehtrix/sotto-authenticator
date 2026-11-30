@@ -20,7 +20,7 @@ check_entry_points() {
 check_target() {
   local target="$1" library="$2"
   local build_inputs="target/$target/release/libauthenticator_bridge.d"
-  local dependencies
+  local dependencies digest
   dependencies="$(cargo tree --locked -p authenticator-bridge --target "$target" \
     --edges normal --prefix depth --format ' {p} [{f}]')"
   # UniFFI already brings in tempfile and getrandom. The bridge uses them directly in tests only.
@@ -31,12 +31,19 @@ check_target() {
 
   # Keep fixture-only features out of dependencies shared with the mobile bridge.
   if grep -E \
-    -e '^[0-9]+ (aes|sha2) v[^ ]+ \[([^]]*,)?zeroize(,|])' \
+    -e '^[0-9]+ aes v[^ ]+ \[([^]]*,)?zeroize(,|])' \
     -e '^[0-9]+ serde v[^ ]+ \[([^]]*,)?rc(,|])' \
     -e '^[0-9]+ zeroize v[^ ]+ \[([^]]*,)?serde(,|])' <<< "$dependencies"; then
     echo "Portable vault test dependency feature in $target" >&2
     return 1
   fi
+
+  for digest in sha1 sha2; do
+    if ! grep -Eq "^[0-9]+ $digest v[^ ]+ \[([^]]*,)?zeroize(,|])" <<< "$dependencies"; then
+      echo "Missing $digest state clearing in $target" >&2
+      return 1
+    fi
+  done
 
   if ! grep -q '/authenticator-bridge/src/lib\.rs' "$build_inputs"; then
     echo "Missing bridge build inputs for $target. Run the native build scripts first." >&2
