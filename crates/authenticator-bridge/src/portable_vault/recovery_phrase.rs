@@ -5,6 +5,7 @@ use zeroize::Zeroizing;
 use super::{RandomError, SecretKey, KEY_BYTES};
 
 const WORD_COUNT: usize = 24;
+const BITS_PER_WORD: u32 = 11;
 // Leave room for pasted line breaks and spacing while bounding parser work.
 const MAX_PHRASE_BYTES: usize = 512;
 
@@ -52,6 +53,44 @@ impl RecoveryPhrase {
         Mnemonic::parse_in_normalized(Language::English, input)
             .map(Self)
             .map_err(|_| RecoveryPhraseError::InvalidPhrase)
+    }
+
+    pub(super) fn from_word_indices(indices: &[u16]) -> Result<Self, RecoveryPhraseError> {
+        let indices: &[u16; WORD_COUNT] = indices
+            .try_into()
+            .map_err(|_| RecoveryPhraseError::InvalidPhrase)?;
+        if indices
+            .iter()
+            .any(|&index| u32::from(index) >= 1 << BITS_PER_WORD)
+        {
+            return Err(RecoveryPhraseError::InvalidPhrase);
+        }
+
+        // The first 256 bits encode entropy. Re-encoding it with bip39 checks
+        // the final eight checksum bits without constructing a phrase string.
+        let mut entropy = Zeroizing::new([0; KEY_BYTES]);
+        let mut pending = Zeroizing::new(0u32);
+        let mut pending_bits = 0;
+        let mut words = indices.iter().copied();
+        for byte in entropy.iter_mut() {
+            if pending_bits < 8 {
+                let index = words.next().expect("24 words supply 256 entropy bits");
+                *pending = (*pending << BITS_PER_WORD) | u32::from(index);
+                pending_bits += BITS_PER_WORD;
+            }
+            pending_bits -= 8;
+            *byte = (*pending >> pending_bits) as u8;
+        }
+
+        let phrase = Self::from_entropy(&entropy);
+        if !phrase
+            .0
+            .word_indices()
+            .eq(indices.iter().copied().map(usize::from))
+        {
+            return Err(RecoveryPhraseError::InvalidPhrase);
+        }
+        Ok(phrase)
     }
 
     pub(super) fn words(&self) -> impl Iterator<Item = &'static str> + '_ {
@@ -104,6 +143,32 @@ mod tests {
         assert!(phrase.words().eq(expected.split(' ')));
         let parsed = RecoveryPhrase::parse(&expected).unwrap();
         assert_eq!(&parsed.entropy().unwrap()[..], &entropy[..]);
+    }
+
+    #[test]
+    fn validates_the_public_zero_entropy_indices() {
+        let mut indices = [0; WORD_COUNT];
+        indices[WORD_COUNT - 1] = 102;
+        let phrase = RecoveryPhrase::from_word_indices(&indices).unwrap();
+        assert!(phrase.words().eq(zero_entropy_phrase().split(' ')));
+        assert_eq!(&phrase.entropy().unwrap()[..], &[0; KEY_BYTES]);
+    }
+
+    #[test]
+    fn rejects_an_invalid_index_count_range_or_checksum() {
+        let mut out_of_range = [0; WORD_COUNT];
+        out_of_range[0] = 2048;
+        for invalid in [
+            &[0; WORD_COUNT - 1][..],
+            &[0; WORD_COUNT + 1][..],
+            &out_of_range,
+            &[0; WORD_COUNT],
+        ] {
+            assert_eq!(
+                RecoveryPhrase::from_word_indices(invalid).err(),
+                Some(RecoveryPhraseError::InvalidPhrase)
+            );
+        }
     }
 
     #[test]
