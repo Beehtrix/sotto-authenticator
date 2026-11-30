@@ -29,13 +29,15 @@ internal enum class VaultKeyMode(
     ),
 }
 
-internal class VaultKeyExperiment {
-    private val keyStore: KeyStore
-        get() = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+internal class VaultKeyExperiment(
+    private val openKeyStore: () -> KeyStore = {
+        KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+    },
+) {
 
     private var envelope: ByteArray? = null
 
-    fun hasKey(mode: VaultKeyMode): Boolean = keyStore.containsAlias(mode.alias)
+    fun hasKey(mode: VaultKeyMode): Boolean = openKeyStore().containsAlias(mode.alias)
 
     fun hasAnyKey(): Boolean = VaultKeyMode.entries.any { hasKey(it) }
 
@@ -43,8 +45,7 @@ internal class VaultKeyExperiment {
         check(mode != VaultKeyMode.BIOMETRIC_OR_CREDENTIAL || Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             "Device-credential fallback requires Android 11 (API 30) or later."
         }
-        val store = keyStore
-        if (store.containsAlias(mode.alias)) store.deleteEntry(mode.alias)
+        if (hasKey(mode)) return "Existing synthetic AES key kept."
         envelope = null
 
         val spec = KeyGenParameterSpec.Builder(
@@ -74,7 +75,7 @@ internal class VaultKeyExperiment {
     }
 
     fun deleteKeys(): Boolean {
-        val store = keyStore
+        val store = openKeyStore()
         val hadKeys = VaultKeyMode.entries.any { store.containsAlias(it.alias) }
         VaultKeyMode.entries.forEach { mode ->
             if (store.containsAlias(mode.alias)) store.deleteEntry(mode.alias)
@@ -120,7 +121,7 @@ internal class VaultKeyExperiment {
     }
 
     private fun newCipher(mode: VaultKeyMode, operation: Int, iv: ByteArray? = null): Cipher {
-        val key = keyStore.getKey(mode.alias, null) ?: error("Synthetic AES key is missing.")
+        val key = openKeyStore().getKey(mode.alias, null) ?: error("Synthetic AES key is missing.")
         return Cipher.getInstance("AES/GCM/NoPadding").apply {
             if (operation == Cipher.ENCRYPT_MODE) {
                 init(operation, key)
@@ -131,7 +132,7 @@ internal class VaultKeyExperiment {
     }
 
     private fun keySecurityLevel(mode: VaultKeyMode): String {
-        val key = keyStore.getKey(mode.alias, null) as? javax.crypto.SecretKey ?: return "unknown"
+        val key = openKeyStore().getKey(mode.alias, null) as? javax.crypto.SecretKey ?: return "unknown"
         val info = SecretKeyFactory.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
             .getKeySpec(key, KeyInfo::class.java) as KeyInfo
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
