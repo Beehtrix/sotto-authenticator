@@ -39,6 +39,7 @@ targets:
     type: bundle.unit-test
     platform: iOS
     sources:
+      - path: Authenticator/LocalVaultDirectory.swift
       - path: Authenticator/VerifiedDocument.swift
       - path: Tests
     settings:
