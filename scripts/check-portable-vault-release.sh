@@ -23,8 +23,8 @@ check_target() {
   local dependencies
   dependencies="$(cargo tree --locked -p authenticator-bridge --target "$target" \
     --edges normal --prefix depth --format ' {p} [{f}]')"
-  # UniFFI already brings in tempfile. Only the bridge's direct use is test-only.
-  if grep -E '^([0-9]+ (aes-gcm|bip39|rusqlite|libsqlite3-sys)|1 tempfile) ' <<< "$dependencies"; then
+  # UniFFI already brings in tempfile and getrandom. The bridge uses them directly in tests only.
+  if grep -E '^([0-9]+ (aes-gcm|bip39|ghash|libsqlite3-sys|polyval|rusqlite)|1 (getrandom|tempfile)) ' <<< "$dependencies"; then
     echo "Vault or snapshot fixture dependency in $target" >&2
     return 1
   fi

@@ -1,11 +1,8 @@
 //! Synthetic implementation of the provisional portable vault envelope in ADR 0005.
 //! This module is compiled for Rust tests only, with no native bridge entry point.
 
-use aes_gcm::aead::{
-    rand_core::{Error as RandomError, RngCore},
-    AeadInPlace, KeyInit, OsRng,
-};
-use aes_gcm::{Aes256Gcm, Nonce, Tag};
+use aes_gcm::{AeadInOut, Aes256Gcm, KeyInit};
+use getrandom::Error as RandomError;
 use hmac::{Hmac, KeyInit as HmacKeyInit, Mac};
 use sha2::Sha256;
 
@@ -49,8 +46,7 @@ struct ExportRandomness {
 
 impl ExportRandomness {
     fn generate() -> Result<Self, ExportError> {
-        let mut rng = OsRng;
-        Self::from_source(|bytes| rng.try_fill_bytes(bytes))
+        Self::from_source(getrandom::fill)
     }
 
     fn from_source(
@@ -114,10 +110,10 @@ fn seal_encoded(
     let wrap_tag = {
         let wrapping_key = expand(&extract(&randomness.salt, entropy));
         cipher(&wrapping_key)
-            .encrypt_in_place_detached(
-                Nonce::from_slice(&randomness.wrap_nonce),
+            .encrypt_inout_detached(
+                (&randomness.wrap_nonce).into(),
                 &prefix[..SALT_END],
-                &mut wrapped_key[..],
+                (&mut wrapped_key[..]).into(),
             )
             .map_err(|_| ExportError::EncryptionFailed)?
     };
@@ -127,10 +123,10 @@ fn seal_encoded(
     prefix[WRAP_END..].copy_from_slice(&randomness.payload_nonce);
 
     let payload_tag = cipher(&randomness.data_key)
-        .encrypt_in_place_detached(
-            Nonce::from_slice(&randomness.payload_nonce),
+        .encrypt_inout_detached(
+            (&randomness.payload_nonce).into(),
             &prefix[..WRAP_END],
-            payload,
+            payload.into(),
         )
         .map_err(|_| ExportError::EncryptionFailed)?;
     tag.copy_from_slice(&payload_tag);
@@ -178,11 +174,15 @@ impl FramedEnvelope {
         {
             let wrapping_key = expand(&extract(&envelope[HEADER.len()..SALT_END], entropy));
             cipher(&wrapping_key)
-                .decrypt_in_place_detached(
-                    Nonce::from_slice(&envelope[SALT_END..WRAP_NONCE_END]),
+                .decrypt_inout_detached(
+                    envelope[SALT_END..WRAP_NONCE_END]
+                        .try_into()
+                        .expect("fixed wrapping nonce"),
                     &envelope[..SALT_END],
-                    &mut data_key[..],
-                    Tag::from_slice(&envelope[WRAPPED_KEY_END..WRAP_END]),
+                    (&mut data_key[..]).into(),
+                    envelope[WRAPPED_KEY_END..WRAP_END]
+                        .try_into()
+                        .expect("fixed wrapping tag"),
                 )
                 .map_err(|_| ExportError::WrappingAuthenticationFailed)?;
         }
@@ -192,11 +192,11 @@ impl FramedEnvelope {
         // Include the complete wrapping record so even a second valid wrap of this
         // same data key cannot authenticate the original payload.
         cipher(&data_key)
-            .decrypt_in_place_detached(
-                Nonce::from_slice(&prefix[WRAP_END..]),
+            .decrypt_inout_detached(
+                prefix[WRAP_END..].try_into().expect("fixed payload nonce"),
                 &prefix[..WRAP_END],
-                payload,
-                Tag::from_slice(tag),
+                (&mut *payload).into(),
+                (&*tag).try_into().expect("fixed payload tag"),
             )
             .map_err(|_| ExportError::PayloadAuthenticationFailed)?;
 

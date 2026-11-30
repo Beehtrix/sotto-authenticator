@@ -61,11 +61,14 @@ cryptographic and platform review. [ADR 0005](../decisions/0005-portable-encrypt
   before decryption and clears the owned entropy before decoding records.
   The caller still owns the original phrase input.
   [Restore implementation](../../crates/authenticator-bridge/src/portable_vault/restore.rs)
-- **Cipher key material.** Test builds enable clearing of the AES round
-  keys on drop and the temporary GHASH key used during AES-GCM
-  initialisation. The retained GHASH state and other library or compiler
-  copies still need review.
-  [Test dependency features](../../crates/authenticator-bridge/Cargo.toml)
+- **Cipher key material.** In test builds, the AES-GCM `zeroize` feature
+  enables clearing for the AES round keys and the retained GHASH state.
+  The Rust test requires `ZeroizeOnDrop` on the complete cipher. That
+  checks the library contract at compile time. Compiler copies and
+  registers remain outside this check.
+  [AES-GCM feature](https://docs.rs/crate/aes-gcm/0.11.1/features#zeroize) ·
+  [POLYVAL drop implementation](https://docs.rs/polyval/0.7.3/src/polyval/lib.rs.html) ·
+  [Rust tests](../../crates/authenticator-bridge/src/portable_vault/tests.rs)
 - **Wrapping key derivation.** The extracted key clears after expansion and
   the wrapping key clears before payload encryption or decryption. Test
   builds enable clearing for the SHA-256 core state used by HMAC. Temporary
@@ -118,8 +121,10 @@ cryptographic and platform review. [ADR 0005](../decisions/0005-portable-encrypt
 - **Restore preview errors.** The Rust preview groups invalid size,
   malformed framing and invalid authenticated records as an invalid file.
   It distinguishes an unsupported version or suite, a file read error
-  and an invalid phrase. A valid but wrong phrase and either authentication
-  failure produce the same outcome. Client messages still need review.
+  and an invalid phrase. Wrapping authentication failure covers both an
+  unrelated phrase and a changed wrapping record. Payload authentication
+  failure has its own result after the wrapping record verifies. Client
+  messages still need review.
   [Preview errors](../../crates/authenticator-bridge/src/portable_vault/restore.rs)
 - **Release boundary.** The mobile artefact and binding checks cover
   exclusion of the portable vault and retired snapshot fixtures. The TOTP

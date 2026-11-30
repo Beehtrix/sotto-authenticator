@@ -351,8 +351,6 @@ fn committed_reservations_survive_reopen_even_when_the_snapshot_is_abandoned() {
 
 #[test]
 fn failed_random_reads_keep_reserved_counters_after_reopen() {
-    use std::num::NonZeroU32;
-
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("vault.sqlite");
     let original = restore_fixture(FIXTURE_VAULT_ID, 6, 1);
@@ -371,7 +369,7 @@ fn failed_random_reads_keep_reserved_counters_after_reopen() {
                 if current_read == failed_read {
                     // A random source can write part of a buffer before failing.
                     bytes[0] = 0xff;
-                    return Err(NonZeroU32::new(RandomError::CUSTOM_START).unwrap().into());
+                    return Err(RandomError::new_custom(0));
                 }
                 bytes.fill(0x42);
                 Ok(())

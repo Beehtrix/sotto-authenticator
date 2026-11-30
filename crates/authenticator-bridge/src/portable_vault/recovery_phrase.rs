@@ -1,4 +1,3 @@
-use aes_gcm::aead::{rand_core::RngCore, OsRng};
 use bip39::{Language, Mnemonic};
 use zeroize::Zeroizing;
 
@@ -21,7 +20,7 @@ pub(super) struct RecoveryPhrase(Mnemonic);
 
 impl RecoveryPhrase {
     pub(super) fn generate() -> Result<Self, RecoveryPhraseError> {
-        Self::generate_with_entropy_source(|bytes| OsRng.try_fill_bytes(bytes))
+        Self::generate_with_entropy_source(getrandom::fill)
     }
 
     fn generate_with_entropy_source(
@@ -114,7 +113,6 @@ impl RecoveryPhrase {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::num::NonZeroU32;
     use zeroize::{Zeroize, ZeroizeOnDrop};
 
     fn zero_entropy_phrase() -> String {
@@ -187,7 +185,7 @@ mod tests {
             let result = RecoveryPhrase::generate_with_entropy_source(|bytes| {
                 assert_eq!(bytes.len(), KEY_BYTES);
                 bytes[..written].fill(0xa5);
-                Err(NonZeroU32::new(RandomError::CUSTOM_START).unwrap().into())
+                Err(RandomError::new_custom(0))
             });
             assert_eq!(
                 result.err(),
