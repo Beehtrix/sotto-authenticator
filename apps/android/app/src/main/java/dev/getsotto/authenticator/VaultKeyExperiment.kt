@@ -29,13 +29,26 @@ internal enum class VaultKeyMode(
     ),
 }
 
-internal class VaultKeyExperiment {
-    private val keyStore: KeyStore
-        get() = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+internal class VaultKeyExperiment(
+    private val openKeyStore: () -> KeyStore = {
+        KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+    },
+) {
+    class MissingKey : IllegalStateException("Synthetic AES key is missing.")
 
-    private var envelope: ByteArray? = null
+    private data class EncryptedFixture(val mode: VaultKeyMode, val bytes: ByteArray)
 
-    fun hasKey(mode: VaultKeyMode): Boolean = keyStore.containsAlias(mode.alias)
+    private var envelope: EncryptedFixture? = null
+
+    val hasFixture: Boolean get() = envelope != null
+
+    fun hasFixture(mode: VaultKeyMode): Boolean = envelope?.mode == mode
+
+    fun discardFixture() {
+        envelope = null
+    }
+
+    fun hasKey(mode: VaultKeyMode): Boolean = openKeyStore().containsAlias(mode.alias)
 
     fun hasAnyKey(): Boolean = VaultKeyMode.entries.any { hasKey(it) }
 
@@ -43,9 +56,8 @@ internal class VaultKeyExperiment {
         check(mode != VaultKeyMode.BIOMETRIC_OR_CREDENTIAL || Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             "Device-credential fallback requires Android 11 (API 30) or later."
         }
-        val store = keyStore
-        if (store.containsAlias(mode.alias)) store.deleteEntry(mode.alias)
-        envelope = null
+        if (hasKey(mode)) return "Existing synthetic AES key kept."
+        check(!hasFixture(mode)) { "Discard the unreadable synthetic fixture before creating a key." }
 
         val spec = KeyGenParameterSpec.Builder(
             mode.alias,
@@ -74,7 +86,7 @@ internal class VaultKeyExperiment {
     }
 
     fun deleteKeys(): Boolean {
-        val store = keyStore
+        val store = openKeyStore()
         val hadKeys = VaultKeyMode.entries.any { store.containsAlias(it.alias) }
         VaultKeyMode.entries.forEach { mode ->
             if (store.containsAlias(mode.alias)) store.deleteEntry(mode.alias)
@@ -91,7 +103,7 @@ internal class VaultKeyExperiment {
     }
 
     fun beginDecrypt(mode: VaultKeyMode): Cipher {
-        val savedEnvelope = checkNotNull(envelope) { "Encrypt the synthetic fixture first." }
+        val savedEnvelope = fixtureBytes(mode)
         check(savedEnvelope.size > HEADER_SIZE + GCM_IV_SIZE) { "Synthetic envelope is incomplete." }
         check(savedEnvelope.copyOfRange(0, HEADER_SIZE).contentEquals(HEADER)) {
             "Synthetic envelope header is invalid."
@@ -100,14 +112,15 @@ internal class VaultKeyExperiment {
         return newCipher(mode, Cipher.DECRYPT_MODE, iv)
     }
 
-    fun saveEncryptedFixture(cipher: Cipher): String {
+    fun saveEncryptedFixture(mode: VaultKeyMode, cipher: Cipher): String {
+        check(!hasFixture) { "Discard the current synthetic fixture before encrypting another." }
         val encrypted = cipher.doFinal(SYNTHETIC_FIXTURE)
-        envelope = HEADER + cipher.iv + encrypted
+        envelope = EncryptedFixture(mode, HEADER + cipher.iv + encrypted)
         return "Synthetic fixture encrypted; envelope remains in memory only."
     }
 
-    fun decryptFixture(cipher: Cipher, tampered: Boolean = false): String {
-        val savedEnvelope = checkNotNull(envelope) { "Encrypt the synthetic fixture first." }
+    fun decryptFixture(mode: VaultKeyMode, cipher: Cipher, tampered: Boolean = false): String {
+        val savedEnvelope = fixtureBytes(mode)
         val ciphertext = savedEnvelope.copyOfRange(HEADER_SIZE + GCM_IV_SIZE, savedEnvelope.size)
         if (tampered) ciphertext[ciphertext.lastIndex] = (ciphertext.last().toInt() xor 1).toByte()
         val plaintext = cipher.doFinal(ciphertext)
@@ -119,8 +132,14 @@ internal class VaultKeyExperiment {
         }
     }
 
+    private fun fixtureBytes(mode: VaultKeyMode): ByteArray {
+        val fixture = checkNotNull(envelope) { "Encrypt the synthetic fixture first." }
+        check(fixture.mode == mode) { "Select the policy that encrypted the synthetic fixture." }
+        return fixture.bytes
+    }
+
     private fun newCipher(mode: VaultKeyMode, operation: Int, iv: ByteArray? = null): Cipher {
-        val key = keyStore.getKey(mode.alias, null) ?: error("Synthetic AES key is missing.")
+        val key = openKeyStore().getKey(mode.alias, null) ?: throw MissingKey()
         return Cipher.getInstance("AES/GCM/NoPadding").apply {
             if (operation == Cipher.ENCRYPT_MODE) {
                 init(operation, key)
@@ -131,7 +150,7 @@ internal class VaultKeyExperiment {
     }
 
     private fun keySecurityLevel(mode: VaultKeyMode): String {
-        val key = keyStore.getKey(mode.alias, null) as? javax.crypto.SecretKey ?: return "unknown"
+        val key = openKeyStore().getKey(mode.alias, null) as? javax.crypto.SecretKey ?: return "unknown"
         val info = SecretKeyFactory.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
             .getKeySpec(key, KeyInfo::class.java) as KeyInfo
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

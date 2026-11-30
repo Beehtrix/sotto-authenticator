@@ -39,6 +39,12 @@ fixture is in memory, the app offers **Discard unreadable synthetic fixture**.
 Key creation becomes available after discard. Ending the process also clears
 the in-memory fixture.
 
+On Android, repeated creation keeps the existing key. The encrypted fixture
+belongs to the policy that created it and stays available when switching
+policies. If that key disappears or Android reports permanent invalidation, the
+app keeps the fixture in memory. **Discard synthetic fixture** clears it
+without deleting a key. Discard the current fixture before encrypting another.
+
 ## Key and plaintext boundaries
 
 - iOS Keychain stores the key bytes protected by the configured access

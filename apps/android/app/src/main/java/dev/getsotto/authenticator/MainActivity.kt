@@ -1,6 +1,8 @@
 package dev.getsotto.authenticator
 
 import android.os.Bundle
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.security.keystore.UserNotAuthenticatedException
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.activity.compose.setContent
@@ -132,10 +134,16 @@ class MainActivity : FragmentActivity() {
                             Text("Use biometric or device-credential policy")
                         }
                         Text("Selected policy: ${vaultMode.name}")
-                        Button(onClick = { createVaultKey() }, enabled = !vaultAuthenticationPending) {
+                        Button(
+                            onClick = { createVaultKey() },
+                            enabled = !vaultEnvelopePresent && !vaultAuthenticationPending,
+                        ) {
                             Text("Create synthetic AES key")
                         }
-                        Button(onClick = { encryptVaultFixture() }, enabled = vaultHasKey && !vaultAuthenticationPending) {
+                        Button(
+                            onClick = { encryptVaultFixture() },
+                            enabled = vaultHasKey && !vaultHasFixture && !vaultAuthenticationPending,
+                        ) {
                             Text("Authenticate and encrypt fixture")
                         }
                         Button(onClick = { probeVaultEncryptionWithoutPrompt() }, enabled = vaultHasKey && !vaultAuthenticationPending) {
@@ -153,8 +161,13 @@ class MainActivity : FragmentActivity() {
                         Button(onClick = { decryptVaultFixture(tampered = true) }, enabled = vaultHasKey && vaultEnvelopePresent && !vaultAuthenticationPending) {
                             Text("Authenticate and reject modified fixture")
                         }
+                        if (vaultHasFixture) {
+                            Button(onClick = { discardVaultFixture() }, enabled = !vaultAuthenticationPending) {
+                                Text("Discard synthetic fixture")
+                            }
+                        }
                         Button(onClick = { deleteVaultKey() }, enabled = vaultHasAnyKey && !vaultAuthenticationPending) {
-                            Text("Delete synthetic AES key")
+                            Text(if (vaultHasFixture) "Delete synthetic AES keys and discard fixture" else "Delete synthetic AES keys")
                         }
                     }
                 }
@@ -168,28 +181,31 @@ class MainActivity : FragmentActivity() {
     private var vaultMode by mutableStateOf(VaultKeyMode.BIOMETRIC_PER_OPERATION)
     private var vaultHasKey by mutableStateOf(vaultExperiment.hasKey(VaultKeyMode.BIOMETRIC_PER_OPERATION))
     private var vaultHasAnyKey by mutableStateOf(vaultExperiment.hasAnyKey())
-    private var vaultEnvelopePresent by mutableStateOf(false)
+    private var vaultHasFixture by mutableStateOf(false)
+    private val vaultEnvelopePresent get() = vaultHasFixture && vaultExperiment.hasFixture(vaultMode)
     private var vaultAuthenticationPending by mutableStateOf(false)
     private var vaultStatus by mutableStateOf("No synthetic vault operation has run.")
+
     private fun useVaultMode(mode: VaultKeyMode) {
         vaultMode = mode
         vaultHasKey = vaultExperiment.hasKey(mode)
-        vaultEnvelopePresent = false
-        vaultStatus = "Selected ${mode.name}; create its synthetic key to begin."
+        vaultStatus = if (vaultHasFixture && !vaultEnvelopePresent) {
+            "The encrypted fixture belongs to the other policy."
+        } else if (vaultEnvelopePresent && !vaultHasKey) {
+            "The key is missing. The encrypted fixture is retained until you discard it."
+        } else {
+            "Selected ${mode.name}."
+        }
     }
 
     private fun createVaultKey() {
         vaultStatus = try {
             vaultExperiment.createKey(vaultMode).also {
                 vaultHasKey = true
-                vaultHasAnyKey = vaultExperiment.hasAnyKey()
-                vaultEnvelopePresent = false
+                vaultHasAnyKey = true
             }
         } catch (_: Exception) {
-            vaultHasKey = false
-            vaultHasAnyKey = vaultExperiment.hasAnyKey()
-            vaultEnvelopePresent = false
-            "Synthetic AES key creation failed. Set a secure device lock and required biometric enrollment."
+            "Synthetic AES key creation failed. Set a secure device lock and required biometric enrolment."
         }
     }
 
@@ -202,8 +218,8 @@ class MainActivity : FragmentActivity() {
         val cipher = if (requestedMode == VaultKeyMode.BIOMETRIC_PER_OPERATION) {
             try {
                 vaultExperiment.beginEncrypt(requestedMode)
-            } catch (_: Exception) {
-                vaultStatus = "Synthetic AES key is unavailable or invalidated."
+            } catch (error: Exception) {
+                vaultStatus = vaultOperationFailure(error, "Synthetic AES key is unavailable.")
                 return
             }
         } else {
@@ -216,9 +232,9 @@ class MainActivity : FragmentActivity() {
             onAuthorized = { authorizedCipher ->
                 vaultStatus = try {
                     val operationCipher = authorizedCipher ?: vaultExperiment.beginEncrypt(requestedMode)
-                    vaultExperiment.saveEncryptedFixture(operationCipher).also { vaultEnvelopePresent = true }
-                } catch (_: Exception) {
-                    "Synthetic encryption failed or authentication was unavailable."
+                    vaultExperiment.saveEncryptedFixture(requestedMode, operationCipher).also { vaultHasFixture = true }
+                } catch (error: Exception) {
+                    vaultOperationFailure(error, "Synthetic encryption failed or authentication was unavailable.")
                 }
             },
             onFailure = { vaultStatus = "System authentication did not authorize encryption." },
@@ -234,8 +250,8 @@ class MainActivity : FragmentActivity() {
         val cipher = if (requestedMode == VaultKeyMode.BIOMETRIC_PER_OPERATION) {
             try {
                 vaultExperiment.beginDecrypt(requestedMode)
-            } catch (_: Exception) {
-                vaultStatus = "Synthetic encrypted fixture is unavailable."
+            } catch (error: Exception) {
+                vaultStatus = vaultOperationFailure(error, "Synthetic encrypted fixture is unavailable.")
                 return
             }
         } else {
@@ -248,12 +264,12 @@ class MainActivity : FragmentActivity() {
             onAuthorized = { authorizedCipher ->
                 vaultStatus = try {
                     val operationCipher = authorizedCipher ?: vaultExperiment.beginDecrypt(requestedMode)
-                    vaultExperiment.decryptFixture(operationCipher, tampered)
+                    vaultExperiment.decryptFixture(requestedMode, operationCipher, tampered)
                 } catch (_: AEADBadTagException) {
                     if (tampered) "Modified synthetic fixture rejected by AES-GCM authentication."
                     else "Synthetic decryption failed or authentication was unavailable."
-                } catch (_: Exception) {
-                    "Synthetic decryption failed or authentication was unavailable."
+                } catch (error: Exception) {
+                    vaultOperationFailure(error, "Synthetic decryption failed or authentication was unavailable.")
                 }
             },
             onFailure = { vaultStatus = "System authentication did not authorize decryption." },
@@ -263,12 +279,10 @@ class MainActivity : FragmentActivity() {
     private fun probeVaultEncryptionWithoutPrompt() {
         vaultStatus = try {
             vaultExperiment.probeEncryptWithoutPrompt(vaultMode)
-        } catch (_: android.security.keystore.UserNotAuthenticatedException) {
+        } catch (_: UserNotAuthenticatedException) {
             "Android Keystore denied encryption without recent system authentication."
-        } catch (_: android.security.keystore.KeyPermanentlyInvalidatedException) {
-            "Synthetic key was invalidated. Delete and recreate it."
-        } catch (_: Exception) {
-            "No-prompt encryption probe was denied or unavailable."
+        } catch (error: Exception) {
+            vaultOperationFailure(error, "No-prompt encryption probe was denied or unavailable.")
         }
     }
 
@@ -285,10 +299,10 @@ class MainActivity : FragmentActivity() {
             onAuthorized = {
                 vaultStatus = try {
                     vaultExperiment.probeEncryptWithoutPrompt(requestedMode)
-                } catch (_: android.security.keystore.UserNotAuthenticatedException) {
+                } catch (_: UserNotAuthenticatedException) {
                     "Android Keystore denied no-prompt encryption after authentication."
-                } catch (_: Exception) {
-                    "Post-authentication no-prompt probe failed."
+                } catch (error: Exception) {
+                    vaultOperationFailure(error, "Post-authentication no-prompt probe failed.")
                 }
             },
             onFailure = { vaultStatus = "System authentication did not authorize the probe." },
@@ -317,15 +331,37 @@ class MainActivity : FragmentActivity() {
         )
     }
 
-    private fun deleteVaultKey() {
-        val deleted = vaultExperiment.deleteKeys()
-        vaultHasKey = vaultExperiment.hasKey(vaultMode)
-        vaultHasAnyKey = vaultExperiment.hasAnyKey()
-        vaultEnvelopePresent = false
-        vaultStatus = if (deleted) {
-            "Synthetic AES keys deleted; in-memory fixture discarded."
+    private fun vaultOperationFailure(error: Exception, fallback: String): String {
+        val description = when (error) {
+            is VaultKeyExperiment.MissingKey -> "The synthetic AES key is missing."
+            is KeyPermanentlyInvalidatedException -> "The synthetic AES key was permanently invalidated."
+            else -> return fallback
+        }
+        vaultHasKey = false
+        return if (vaultEnvelopePresent) {
+            "$description The encrypted fixture is retained until you discard it."
         } else {
-            "No synthetic AES keys were present."
+            description
+        }
+    }
+
+    private fun discardVaultFixture() {
+        vaultExperiment.discardFixture()
+        vaultHasFixture = false
+        vaultStatus = "Synthetic fixture discarded."
+    }
+
+    private fun deleteVaultKey() {
+        vaultStatus = try {
+            val deleted = vaultExperiment.deleteKeys()
+            vaultHasKey = false
+            vaultHasAnyKey = false
+            vaultHasFixture = false
+            if (deleted) "Synthetic AES keys deleted." else "No synthetic AES keys were present."
+        } catch (_: Exception) {
+            vaultHasKey = vaultExperiment.hasKey(vaultMode)
+            vaultHasAnyKey = vaultExperiment.hasAnyKey()
+            "Synthetic key cleanup failed."
         }
     }
 
