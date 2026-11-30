@@ -4,10 +4,30 @@ struct ContentView: View {
     @StateObject private var experiment = ProtectedKeyExperiment()
     @StateObject private var vaultExperiment = VaultKeyExperiment()
 
+    @State private var preparingDirectory = false
+    @State private var directoryStatus = ""
+
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
             DocumentSaveExperiment()
+            Button("Check private vault backup setting") {
+                preparingDirectory = true
+                directoryStatus = ""
+                Task {
+                    do {
+                        _ = try await Task.detached {
+                            try LocalVaultDirectory.prepare()
+                        }.value
+                        directoryStatus = "Backup exclusion is set on the private vault directory."
+                    } catch {
+                        directoryStatus = "Could not prepare the private vault directory for backup exclusion."
+                    }
+                    preparingDirectory = false
+                }
+            }
+            .disabled(preparingDirectory)
+            if !directoryStatus.isEmpty { Text(directoryStatus) }
             Divider()
 
             Text("iOS protected key experiment")
