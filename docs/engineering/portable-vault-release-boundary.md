@@ -35,8 +35,9 @@ the data through a temporary byte array before copying it into a Rust
 buffer. Kotlin writes the byte array directly to a Rust buffer. The bindings
 and the native library must be built from the same interface version.
 
-Rust wraps the lifted Base32 bytes before timestamp and parameter validation
-and wraps the decoded seed on success. Caller buffers, generated binding
-copies, decoder temporaries and HMAC working state sit outside those
+Rust wraps the lifted Base32 bytes before timestamp and parameter validation.
+It also wraps the output before the decoder can write any bytes, so partial
+output from a rejected seed clears on drop. Caller buffers, generated
+binding copies, decoder temporaries and HMAC working state sit outside those
 wrappers. A future portable vault interface needs an ownership and clearing
 strategy across the full native call.

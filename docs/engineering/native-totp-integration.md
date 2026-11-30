@@ -5,10 +5,10 @@ through generated UniFFI bindings. They exercise the RFC 6238 Appendix B
 SHA-1 example for timestamp 59, a 30-second period and eight digits. The
 expected code is `94287082`.
 
-The Android shell and Swift smoke test now pass the public fixture as bytes.
-They also pass a single invalid Base32 byte, `0xff`, and check for rejection.
-These are fixed inputs to the shared Rust implementation. The Android shell
-shows the synthetic code and a generic rejection message.
+Both callers pass the public fixture as bytes. The Android shell also checks
+rejection of a single invalid Base32 byte, `0xff`, and the Swift smoke
+checks rejection of a malformed suffix after a valid Base32 block.
+The Android shell shows the synthetic code and a generic rejection message.
 
 ## Native packaging
 
@@ -37,8 +37,8 @@ xcodebuild -project apps/ios/AuthenticatorSpike.xcodeproj \
 cd apps/android && ./gradlew assembleDebug
 ```
 
-The Swift smoke test checks the code and the typed error for the invalid
-byte. Install and launch the Android APK on a supported emulator and check
+The Swift smoke test checks the code and the typed error for the malformed
+suffix. Install and launch the Android APK on a supported emulator and check
 for `94287082` and the generic rejection message. Inspect the APK with
 `unzip -l` to confirm the bridge library is present at
 `lib/arm64-v8a/libauthenticator_bridge.so` and
