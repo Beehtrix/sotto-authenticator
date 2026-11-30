@@ -74,10 +74,10 @@ fn a_reentered_recovery_phrase_opens_a_synthetic_export() {
 }
 
 #[test]
-fn indexed_phrase_previews_the_same_export_as_phrase_text() {
-    use restore::{AuthenticatedExport, RestoreHistory, RestoreState, RestoreTarget};
+fn checked_file_and_word_indices_preview_the_same_export_as_phrase_text() {
+    use restore::{RestoreHistory, RestoreState, RestoreTarget, UnauthenticatedExport};
 
-    let envelope = HEXLOWER.decode(NODE_ENVELOPE.as_bytes()).unwrap();
+    let mut envelope = HEXLOWER.decode(NODE_ENVELOPE.as_bytes()).unwrap();
     let entropy = node_entropy();
     let indices: Vec<u16> = bip39::Mnemonic::from_entropy(&entropy[..])
         .unwrap()
@@ -88,7 +88,11 @@ fn indexed_phrase_previews_the_same_export_as_phrase_text() {
     let from_text = state
         .prepare_restore(envelope.as_slice(), &synthetic_recovery_phrase(&entropy))
         .unwrap();
-    let incoming = AuthenticatedExport::read_from_word_indices(envelope.as_slice(), &indices)
+    let checked = UnauthenticatedExport::read(envelope.as_slice()).unwrap();
+    // Authentication uses the selected bytes even if the source changes.
+    *envelope.last_mut().unwrap() ^= 1;
+    let incoming = checked
+        .authenticate_with_word_indices(&indices)
         .expect("open the public synthetic export");
     let from_indices = state.prepare_authenticated_restore(incoming);
     let preview = from_indices.preview();
@@ -99,6 +103,52 @@ fn indexed_phrase_previews_the_same_export_as_phrase_text() {
     assert_eq!(preview.history, RestoreHistory::NoLocalHistory);
     assert_eq!(preview.target, RestoreTarget::Empty);
     assert!(state.active().is_none());
+}
+
+#[test]
+fn checks_file_size_and_public_framing_before_phrase_entry() {
+    use restore::{PreviewError, UnauthenticatedExport};
+    use std::io::{self, Read};
+
+    let envelope = HEXLOWER.decode(NODE_ENVELOPE.as_bytes()).unwrap();
+    let mut invalid_magic = envelope.clone();
+    invalid_magic[0] ^= 1;
+    let mut invalid_flags = envelope.clone();
+    invalid_flags[7] ^= 1;
+    let mut unsupported_suite = envelope.clone();
+    unsupported_suite[5] ^= 0x80;
+
+    for (bytes, error) in [
+        (&envelope[..OVERHEAD - 1], PreviewError::InvalidFile),
+        (&invalid_magic[..], PreviewError::InvalidFile),
+        (&invalid_flags[..], PreviewError::InvalidFile),
+        (&unsupported_suite[..], PreviewError::UnsupportedFormat),
+    ] {
+        assert_eq!(UnauthenticatedExport::read(bytes).err(), Some(error));
+    }
+    assert_eq!(
+        UnauthenticatedExport::read(io::repeat(0).take(MAX_ENVELOPE_BYTES as u64 + 1)).err(),
+        Some(PreviewError::InvalidFile)
+    );
+}
+
+#[test]
+fn a_file_that_passes_framing_still_requires_authentication() {
+    use restore::{PreviewError, UnauthenticatedExport};
+
+    let mut envelope = HEXLOWER.decode(NODE_ENVELOPE.as_bytes()).unwrap();
+    *envelope.last_mut().unwrap() ^= 1;
+    let checked = UnauthenticatedExport::read(envelope.as_slice()).unwrap();
+    let indices: Vec<u16> = bip39::Mnemonic::from_entropy(&node_entropy()[..])
+        .unwrap()
+        .word_indices()
+        .map(|index| index as u16)
+        .collect();
+
+    assert_eq!(
+        checked.authenticate_with_word_indices(&indices).err(),
+        Some(PreviewError::CannotOpen)
+    );
 }
 
 #[test]
