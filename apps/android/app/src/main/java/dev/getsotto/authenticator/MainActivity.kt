@@ -70,6 +70,7 @@ class MainActivity : FragmentActivity() {
                         Text("Unix timestamp 59 · 30-second period · 8 digits")
                         Text(code)
                         Text(invalidInputOutcome)
+                        DocumentSaveExperiment()
                         Text("Android Keystore authentication experiment")
                         Button(onClick = {
                             status = createKey(KeyAccessMode.BIOMETRIC_PER_OPERATION)
