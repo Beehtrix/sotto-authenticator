@@ -27,9 +27,9 @@ xcodebuild -project apps/ios/AuthenticatorSpike.xcodeproj \
 
 The Android app can be launched on a connected emulator with `adb install -r app/build/outputs/apk/debug/app-debug.apk` followed by `adb shell am start -n dev.getsotto.authenticator/.MainActivity`.
 
-To try document saving on Android, tap **Save synthetic test document** and choose
-a destination in the system picker. The app writes a fixed test string, closes
-the document and reopens it. It reports success once the length and SHA-256
+To try document saving on Android or iOS, tap **Save synthetic test document**
+and choose a destination in the system picker. The app exports a fixed test
+string and reopens the saved document. It reports success once the length and SHA-256
 digest match. This checks the bytes available from the provider at that moment.
 Cloud upload and recovery on another device require separate verification.
 

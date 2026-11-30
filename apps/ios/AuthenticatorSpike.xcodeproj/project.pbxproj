@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		1810A5B68C4B6B0DBA0ED491 /* ProtectedKeyExperiment.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9FD8B68AF86A74F57B5C43B /* ProtectedKeyExperiment.swift */; };
+		42B1C26369302BE668132A02 /* DocumentSaveExperiment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A757B042BB16CB9661725A6 /* DocumentSaveExperiment.swift */; };
 		677A94F3C51634140BB2F599 /* authenticator_bridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 706CDBDD56D1ECB5D2B048A4 /* authenticator_bridge.swift */; };
 		9C30EDE3077AD7D333A116E1 /* VaultKeyExperiment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3898E127007E3C5D9C5C56FD /* VaultKeyExperiment.swift */; };
 		B3048C97AC6D98E001612A4D /* VerifiedDocumentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B609F91C773FEEBC106432F7 /* VerifiedDocumentTests.swift */; };
@@ -21,6 +22,7 @@
 /* Begin PBXFileReference section */
 		13088C350EB4FF76681BDC2D /* authenticator_bridgeFFI.modulemap */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.module-map"; path = authenticator_bridgeFFI.modulemap; sourceTree = "<group>"; };
 		3898E127007E3C5D9C5C56FD /* VaultKeyExperiment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultKeyExperiment.swift; sourceTree = "<group>"; };
+		3A757B042BB16CB9661725A6 /* DocumentSaveExperiment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentSaveExperiment.swift; sourceTree = "<group>"; };
 		41A217F0C9C43CD2599738A0 /* authenticator_bridgeFFI.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = authenticator_bridgeFFI.h; sourceTree = "<group>"; };
 		706CDBDD56D1ECB5D2B048A4 /* authenticator_bridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = authenticator_bridge.swift; sourceTree = "<group>"; };
 		8540B1204E40071BFC577755 /* VerifiedDocumentTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VerifiedDocumentTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -76,6 +78,7 @@
 			children = (
 				8700FBDD94251292D90755DB /* AuthenticatorSpikeApp.swift */,
 				BFE256014C46BCA67C2179AF /* ContentView.swift */,
+				3A757B042BB16CB9661725A6 /* DocumentSaveExperiment.swift */,
 				F9FD8B68AF86A74F57B5C43B /* ProtectedKeyExperiment.swift */,
 				3898E127007E3C5D9C5C56FD /* VaultKeyExperiment.swift */,
 				C23316B1F1515148E157085C /* VerifiedDocument.swift */,
@@ -188,6 +191,7 @@
 			files = (
 				EF0CF91D4D238A535AE50F44 /* AuthenticatorSpikeApp.swift in Sources */,
 				BBD84968578597F1CBB2725D /* ContentView.swift in Sources */,
+				42B1C26369302BE668132A02 /* DocumentSaveExperiment.swift in Sources */,
 				1810A5B68C4B6B0DBA0ED491 /* ProtectedKeyExperiment.swift in Sources */,
 				9C30EDE3077AD7D333A116E1 /* VaultKeyExperiment.swift in Sources */,
 				FBF80DD02BF18304E1CD48D5 /* VerifiedDocument.swift in Sources */,

@@ -7,6 +7,9 @@ struct ContentView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
+            DocumentSaveExperiment()
+            Divider()
+
             Text("iOS protected key experiment")
                 .font(.headline)
             Text("Synthetic Secure Enclave P-256 signing key. No account data or key material is displayed.")
