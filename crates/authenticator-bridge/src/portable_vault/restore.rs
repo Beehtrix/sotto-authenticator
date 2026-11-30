@@ -106,6 +106,19 @@ impl AuthenticatedExport {
 
     pub(super) fn read(reader: impl Read, phrase: &str) -> Result<Self, PreviewError> {
         let phrase = RecoveryPhrase::parse(phrase).map_err(|_| PreviewError::InvalidPhrase)?;
+        Self::read_with_phrase(reader, phrase)
+    }
+
+    pub(super) fn read_from_word_indices(
+        reader: impl Read,
+        indices: &[u16],
+    ) -> Result<Self, PreviewError> {
+        let phrase =
+            RecoveryPhrase::from_word_indices(indices).map_err(|_| PreviewError::InvalidPhrase)?;
+        Self::read_with_phrase(reader, phrase)
+    }
+
+    fn read_with_phrase(reader: impl Read, phrase: RecoveryPhrase) -> Result<Self, PreviewError> {
         let mut framed = FramedEnvelope::parse(read_envelope(reader)?)?;
         let payload = {
             let entropy = phrase.entropy().map_err(|_| PreviewError::InvalidPhrase)?;
