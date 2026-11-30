@@ -47,6 +47,32 @@ struct VaultKeyExperimentTests {
         }
     }
 
+    @Test(arguments: [16, 24, 31, 33])
+    func invalidStoredKeyLeavesTheExistingFixtureIntact(byteCount: Int) throws {
+        try withKey { makeExperiment, query in
+            let experiment = makeExperiment()
+            experiment.createTestKey()
+            experiment.encryptFixture()
+            try #require(experiment.hasEnvelope)
+
+            let invalidKey = [kSecValueData as String: Data(repeating: 0x43, count: byteCount)]
+            try #require(SecItemUpdate(query as CFDictionary, invalidKey as CFDictionary) == errSecSuccess)
+            experiment.encryptFixture()
+            #expect(experiment.status == "The stored synthetic key is invalid.")
+            experiment.decryptFixture(tampered: true)
+            #expect(experiment.status == "The stored synthetic key is invalid.")
+            #expect(experiment.hasTestKey)
+            #expect(experiment.hasEnvelope)
+
+            let originalKey = [kSecValueData as String: fixtureKey]
+            try #require(SecItemUpdate(query as CFDictionary, originalKey as CFDictionary) == errSecSuccess)
+            experiment.decryptFixture()
+            #expect(experiment.status == "Protected decrypt succeeded; synthetic fixture matched.")
+            experiment.decryptFixture(tampered: true)
+            #expect(experiment.status == "Modified synthetic fixture rejected by AES-GCM authentication.")
+        }
+    }
+
     private var fixtureKey: Data { Data(repeating: 0x42, count: 32) }
 
     private func withKey(_ check: (() -> VaultKeyExperiment, [String: Any]) throws -> Void) throws {
