@@ -149,21 +149,37 @@ private func hexBytes(_ hex: String) -> Data {
     return bytes
 }
 
+private struct PublishedVectors: Decodable {
+    struct Vector: Decodable {
+        let skRm: String
+        let pkSm: String?
+        let enc: String
+        let ct: String
+
+        var fixture: SealedFixture {
+            SealedFixture(encapsulatedKey: hexBytes(enc), ciphertext: hexBytes(ct))
+        }
+    }
+
+    let info: String
+    let aad: String
+    let pt: String
+    let base: Vector
+    let auth: Vector
+}
+
 private func checkPublishedVectors() throws {
     // Public RFC 9180 Appendix A.2 vectors, using the first message of each mode.
-    let info = hexBytes("4f6465206f6e2061204772656369616e2055726e")
-    let framing = hexBytes("436f756e742d30")
-    let expected = hexBytes("4265617574792069732074727574682c20747275746820626561757479")
+    let fixtureURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("fixtures/hpke-x25519-chacha20.json")
+    let vectors = try JSONDecoder().decode(PublishedVectors.self, from: Data(contentsOf: fixtureURL))
+    let info = hexBytes(vectors.info)
+    let framing = hexBytes(vectors.aad)
+    let expected = hexBytes(vectors.pt)
     let baseRecipient = try Curve25519.KeyAgreement.PrivateKey(
-        rawRepresentation: hexBytes("8057991eef8f1f1af18f4a9491d16a1ce333f695d4db8e38da75975c4478e0fb")
+        rawRepresentation: hexBytes(vectors.base.skRm)
     )
-    let base = SealedFixture(
-        encapsulatedKey: hexBytes("1afa08d3dec047a643885163f1180476fa7ddb54c6a8029ea33f95796bf2ac4a"),
-        ciphertext: hexBytes(
-            "1c5250d8034ec2b784ba2cfd69dbdb8af406cfe3ff938e131f0def8c8b60b4db" +
-            "21993c62ce81883d2dd1b51a28"
-        )
-    )
+    let base = vectors.base.fixture
     let basePlaintext = try open(base, with: baseRecipient, framing: framing, info: info)
     precondition(basePlaintext == expected)
     print("Matched the published RFC 9180 Base vector.")
@@ -173,20 +189,14 @@ private func checkPublishedVectors() throws {
     }
 
     let authRecipient = try Curve25519.KeyAgreement.PrivateKey(
-        rawRepresentation: hexBytes("3ca22a6d1cda1bb9480949ec5329d3bf0b080ca4c45879c95eddb55c70b80b82")
+        rawRepresentation: hexBytes(vectors.auth.skRm)
     )
-    let trustedSender = try Curve25519.KeyAgreement.PublicKey(
-        rawRepresentation: hexBytes("f0f4f9e96c54aeed3f323de8534fffd7e0577e4ce269896716bcb95643c8712b")
-    )
-    let auth = SealedFixture(
-        encapsulatedKey: hexBytes("f7674cc8cd7baa5872d1f33dbaffe3314239f6197ddf5ded1746760bfc847e0e"),
-        ciphertext: hexBytes(
-            "ab1a13c9d4f01a87ec3440dbd756e2677bd2ecf9df0ce7ed73869b98e00c09be" +
-            "111cb9fdf077347aeb88e61bdf"
-        )
-    )
+    guard let senderPublicKey = vectors.auth.pkSm else {
+        preconditionFailure("The published Auth vector requires a sender public key.")
+    }
+    let trustedSender = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: hexBytes(senderPublicKey))
     let authPlaintext = try open(
-        auth,
+        vectors.auth.fixture,
         with: authRecipient,
         framing: framing,
         info: info,
