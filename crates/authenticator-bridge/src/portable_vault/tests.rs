@@ -19,10 +19,8 @@ pub(super) fn node_entropy() -> SecretKey {
 }
 
 #[test]
-fn aes_round_keys_use_clearing_on_drop() {
-    use aes_gcm::{aead::consts::U12, AesGcm};
-
-    fn requires_clearing_on_drop<Aes: zeroize::ZeroizeOnDrop>(_: &AesGcm<Aes, U12>) {}
+fn aes_gcm_cipher_uses_clearing_on_drop() {
+    fn requires_clearing_on_drop<Cipher: zeroize::ZeroizeOnDrop>(_: &Cipher) {}
 
     requires_clearing_on_drop(&cipher(&node_entropy()));
 }
@@ -328,10 +326,10 @@ fn rejects_a_valid_replacement_wrapper_for_the_same_data_key() {
     let alternate_nonce = [0xf0; NONCE_BYTES];
     let mut same_key = data_key_bytes;
     let alternate_tag = cipher(&kek)
-        .encrypt_in_place_detached(
-            Nonce::from_slice(&alternate_nonce),
+        .encrypt_inout_detached(
+            (&alternate_nonce).into(),
             &envelope[..SALT_END],
-            &mut same_key,
+            (&mut same_key[..]).into(),
         )
         .unwrap();
 

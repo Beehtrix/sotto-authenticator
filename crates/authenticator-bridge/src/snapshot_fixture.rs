@@ -1,7 +1,7 @@
 //! Host-only record of the retired SOT1 interoperability spike.
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
+use aes_gcm::Aes256Gcm;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -65,10 +65,10 @@ fn encrypt_test_snapshot(
     validate_snapshot(&plaintext)?;
 
     let header = snapshot_header();
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
+    let cipher = Aes256Gcm::new_from_slice(&key).expect("validated key length");
     let ciphertext = cipher
         .encrypt(
-            Nonce::from_slice(&nonce),
+            nonce.as_slice().try_into().expect("validated nonce length"),
             Payload {
                 msg: &plaintext,
                 aad: &header,
@@ -111,11 +111,11 @@ fn decrypt_test_snapshot(key: Vec<u8>, envelope: Vec<u8>) -> Result<String, Test
     let header = &envelope[..SNAPSHOT_HEADER_LEN];
     let nonce = &envelope[SNAPSHOT_HEADER_LEN..SNAPSHOT_HEADER_LEN + SNAPSHOT_NONCE_LEN];
     let ciphertext = &envelope[SNAPSHOT_HEADER_LEN + SNAPSHOT_NONCE_LEN..];
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
+    let cipher = Aes256Gcm::new_from_slice(&key).expect("validated key length");
     let plaintext = Zeroizing::new(
         cipher
             .decrypt(
-                Nonce::from_slice(nonce),
+                nonce.try_into().expect("fixed nonce length"),
                 Payload {
                     msg: ciphertext,
                     aad: header,
@@ -157,8 +157,8 @@ fn validate_snapshot(plaintext: &[u8]) -> Result<(), TestSnapshotError> {
 #[cfg(test)]
 mod snapshot_tests {
     use super::{
-        decrypt_test_snapshot, encrypt_test_snapshot, snapshot_header, Aes256Gcm, Key, Nonce,
-        Payload, TestSnapshotError, SNAPSHOT_HEADER_LEN, SNAPSHOT_NONCE_LEN,
+        decrypt_test_snapshot, encrypt_test_snapshot, snapshot_header, Aes256Gcm, Payload,
+        TestSnapshotError, SNAPSHOT_HEADER_LEN, SNAPSHOT_NONCE_LEN,
     };
     use aes_gcm::aead::Aead;
     use aes_gcm::KeyInit;
@@ -255,10 +255,10 @@ mod snapshot_tests {
     #[test]
     fn rejects_authenticated_invalid_json_and_oversized_envelopes() {
         let header = snapshot_header();
-        let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&KEY));
+        let cipher = Aes256Gcm::new((&KEY).into());
         let ciphertext = cipher
             .encrypt(
-                Nonce::from_slice(&NONCE),
+                (&NONCE).into(),
                 Payload {
                     msg: b"not json",
                     aad: &header,
