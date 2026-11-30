@@ -126,17 +126,21 @@ fn decode_secret(mut normalized: Zeroizing<Vec<u8>>) -> Result<Zeroizing<Vec<u8>
     } else {
         &BASE32_NOPAD
     };
-    let decoded = Zeroizing::new(
-        decoder
-            .decode(&normalized)
-            .map_err(|_| TotpError::InvalidSecretEncoding)?,
-    );
-    if decoded.is_empty() {
+    let output_len = decoder
+        .decode_len(normalized.len())
+        .map_err(|_| TotpError::InvalidSecretEncoding)?;
+    // A malformed suffix can leave decoded bytes in the output.
+    let mut decoded = Zeroizing::new(vec![0; output_len]);
+    let decoded_len = decoder
+        .decode_mut(&normalized, &mut decoded)
+        .map_err(|_| TotpError::InvalidSecretEncoding)?;
+    if decoded_len == 0 {
         return Err(TotpError::EmptySecret);
     }
-    if decoded.len() > MAX_SECRET_BYTES {
+    if decoded_len > MAX_SECRET_BYTES {
         return Err(TotpError::SecretTooLong);
     }
+    decoded.truncate(decoded_len);
     Ok(decoded)
 }
 
@@ -148,7 +152,10 @@ pub fn platform_message() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{generate_totp_code, platform_message, TotpAlgorithm, TotpError, TotpParameters};
+    use super::{
+        generate_totp_code, platform_message, TotpAlgorithm, TotpError, TotpParameters,
+        MAX_SECRET_BYTES,
+    };
     use data_encoding::{BASE32, BASE32_NOPAD};
 
     fn parameters(algorithm: TotpAlgorithm, digits: u8) -> TotpParameters {
@@ -327,6 +334,7 @@ mod tests {
             b"A=======",
             &[0xff],
             b"ABCD\0",
+            b"MZXW6YTBMZXW6YT!",
         ] {
             assert_eq!(
                 generate_totp_code(invalid.to_vec(), 0, params),
@@ -341,11 +349,19 @@ mod tests {
     }
 
     #[test]
-    fn rejects_secrets_over_the_decoded_size_limit() {
-        let oversized = base32(&[0x5a; 129]);
-        assert_eq!(
-            generate_totp_code(oversized, 0, parameters(TotpAlgorithm::Sha1, 6)),
-            Err(TotpError::SecretTooLong)
-        );
+    fn enforces_the_decoded_size_limit_with_and_without_padding() {
+        let params = parameters(TotpAlgorithm::Sha1, 6);
+        let at_limit = [0x5a; MAX_SECRET_BYTES];
+        let code = generate_totp_code(base32(&at_limit), 0, params).unwrap();
+        let padded = BASE32.encode(&at_limit).into_bytes();
+        assert_eq!(generate_totp_code(padded, 0, params), Ok(code));
+
+        let over_limit = [0x5a; MAX_SECRET_BYTES + 1];
+        for encoded in [base32(&over_limit), BASE32.encode(&over_limit).into_bytes()] {
+            assert_eq!(
+                generate_totp_code(encoded, 0, params),
+                Err(TotpError::SecretTooLong)
+            );
+        }
     }
 }
