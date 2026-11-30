@@ -9,19 +9,21 @@ final class VaultKeyExperiment: ObservableObject {
     @Published private(set) var hasEnvelope = false
     @Published private(set) var status = "No synthetic vault operation has run."
 
-    private static let service = "dev.getsotto.authenticator.vault-key-spike"
+    private let defaults: UserDefaults
+    private let service: String
+    private static let defaultService = "dev.getsotto.authenticator.vault-key-spike"
     private static let account = "synthetic-aes-key"
     private static let markerKey = "ios-vault-key-experiment-exists"
     private static let fixture = Data("synthetic local vault fixture v1".utf8)
     private var envelope: Data?
 
-    init() {
-        hasTestKey = UserDefaults.standard.bool(forKey: Self.markerKey)
+    init(defaults: UserDefaults = .standard, service: String = VaultKeyExperiment.defaultService) {
+        self.defaults = defaults
+        self.service = service
+        hasTestKey = defaults.bool(forKey: Self.markerKey)
     }
 
     func createTestKey() {
-        guard deleteExistingKeyIfPresent() else { return }
-
         var keyBytes = Data(count: 32)
         guard keyBytes.withUnsafeMutableBytes({ bytes in
             SecRandomCopyBytes(kSecRandomDefault, bytes.count, bytes.baseAddress!) == errSecSuccess
@@ -45,22 +47,22 @@ final class VaultKeyExperiment: ObservableObject {
 
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
+            kSecAttrService as String: service,
             kSecAttrAccount as String: Self.account,
             kSecAttrAccessControl as String: accessControl,
             kSecValueData as String: keyBytes,
         ]
         let addStatus = SecItemAdd(query as CFDictionary, nil)
-        guard addStatus == errSecSuccess else {
+        guard addStatus == errSecSuccess || addStatus == errSecDuplicateItem else {
             status = "Protected Keychain key creation failed."
             return
         }
 
-        UserDefaults.standard.set(true, forKey: Self.markerKey)
+        defaults.set(true, forKey: Self.markerKey)
         hasTestKey = true
-        hasEnvelope = false
-        envelope = nil
-        status = "Synthetic AES key created in protected Keychain storage."
+        status = addStatus == errSecDuplicateItem
+            ? "Existing synthetic AES key found in Keychain."
+            : "Synthetic AES key created in protected Keychain storage."
     }
 
     func encryptFixture() {
@@ -113,7 +115,7 @@ final class VaultKeyExperiment: ObservableObject {
             status = "Synthetic Keychain key cleanup failed."
             return
         }
-        UserDefaults.standard.removeObject(forKey: Self.markerKey)
+        defaults.removeObject(forKey: Self.markerKey)
         hasTestKey = false
         hasEnvelope = false
         envelope = nil
@@ -137,7 +139,7 @@ final class VaultKeyExperiment: ObservableObject {
         let lookupStatus = SecItemCopyMatching(query as CFDictionary, &result)
         guard lookupStatus == errSecSuccess, let keyBytes = result as? Data else {
             if lookupStatus == errSecItemNotFound {
-                UserDefaults.standard.removeObject(forKey: Self.markerKey)
+                defaults.removeObject(forKey: Self.markerKey)
                 hasTestKey = false
                 status = "Synthetic Keychain key is missing; create a new key."
             } else {
@@ -148,23 +150,10 @@ final class VaultKeyExperiment: ObservableObject {
         return keyBytes
     }
 
-    private func deleteExistingKeyIfPresent() -> Bool {
-        let deleteStatus = SecItemDelete(keyQuery as CFDictionary)
-        guard deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound else {
-            status = "Existing synthetic Keychain key cleanup failed; no new key was created."
-            return false
-        }
-        UserDefaults.standard.removeObject(forKey: Self.markerKey)
-        hasTestKey = false
-        hasEnvelope = false
-        envelope = nil
-        return true
-    }
-
     private var keyQuery: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
+            kSecAttrService as String: service,
             kSecAttrAccount as String: Self.account,
         ]
     }
