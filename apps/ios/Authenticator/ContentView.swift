@@ -63,7 +63,7 @@ struct ContentView: View {
             Button("Create synthetic AES key") {
                 vaultExperiment.createTestKey()
             }
-            .disabled(vaultExperiment.hasTestKey)
+            .disabled(vaultExperiment.hasTestKey || vaultExperiment.hasEnvelope)
             Button("Authenticate and encrypt fixture") {
                 vaultExperiment.encryptFixture()
             }
@@ -71,15 +71,16 @@ struct ContentView: View {
             Button("Authenticate and decrypt fixture") {
                 vaultExperiment.decryptFixture()
             }
-            .disabled(!vaultExperiment.hasEnvelope)
+            .disabled(!vaultExperiment.hasTestKey || !vaultExperiment.hasEnvelope)
             Button("Authenticate and reject modified fixture") {
                 vaultExperiment.decryptFixture(tampered: true)
             }
-            .disabled(!vaultExperiment.hasEnvelope)
-            Button("Delete synthetic AES key", role: .destructive) {
+            .disabled(!vaultExperiment.hasTestKey || !vaultExperiment.hasEnvelope)
+            Button(vaultExperiment.hasEnvelope && !vaultExperiment.hasTestKey
+                   ? "Discard unreadable synthetic fixture" : "Delete synthetic AES key", role: .destructive) {
                 vaultExperiment.deleteTestKey()
             }
-            .disabled(!vaultExperiment.hasTestKey)
+            .disabled(!vaultExperiment.hasTestKey && !vaultExperiment.hasEnvelope)
             Text(vaultExperiment.status)
                 .multilineTextAlignment(.center)
                 .accessibilityIdentifier("vault-key-status")

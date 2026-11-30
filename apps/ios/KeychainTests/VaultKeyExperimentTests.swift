@@ -21,6 +21,32 @@ struct VaultKeyExperimentTests {
         }
     }
 
+    @Test func missingKeyPreservesTheEnvelopeUntilExplicitCleanup() throws {
+        try withKey { makeExperiment, query in
+            let experiment = makeExperiment()
+            experiment.createTestKey()
+            experiment.encryptFixture()
+            try #require(experiment.hasEnvelope)
+            try #require(SecItemDelete(query as CFDictionary) == errSecSuccess)
+            experiment.decryptFixture()
+            #expect(!experiment.hasTestKey)
+            #expect(experiment.hasEnvelope)
+
+            experiment.createTestKey()
+            #expect(!experiment.hasTestKey)
+            #expect(experiment.hasEnvelope)
+            #expect(SecItemCopyMatching(query as CFDictionary, nil) == errSecItemNotFound)
+
+            // A later item at this account must survive a fixture-only discard.
+            var replacement = query
+            replacement[kSecValueData as String] = fixtureKey
+            try #require(SecItemAdd(replacement as CFDictionary, nil) == errSecSuccess)
+            experiment.deleteTestKey()
+            #expect(!experiment.hasEnvelope)
+            #expect(SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess)
+        }
+    }
+
     private var fixtureKey: Data { Data(repeating: 0x42, count: 32) }
 
     private func withKey(_ check: (() -> VaultKeyExperiment, [String: Any]) throws -> Void) throws {

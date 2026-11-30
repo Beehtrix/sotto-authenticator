@@ -24,6 +24,10 @@ final class VaultKeyExperiment: ObservableObject {
     }
 
     func createTestKey() {
+        guard !hasEnvelope else {
+            status = "Discard the synthetic fixture before creating another key."
+            return
+        }
         var keyBytes = Data(count: 32)
         guard keyBytes.withUnsafeMutableBytes({ bytes in
             SecRandomCopyBytes(kSecRandomDefault, bytes.count, bytes.baseAddress!) == errSecSuccess
@@ -110,6 +114,12 @@ final class VaultKeyExperiment: ObservableObject {
     }
 
     func deleteTestKey() {
+        if !hasTestKey && hasEnvelope {
+            envelope = nil
+            hasEnvelope = false
+            status = "Unreadable synthetic fixture discarded."
+            return
+        }
         let deleteStatus = SecItemDelete(keyQuery as CFDictionary)
         guard deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound else {
             status = "Synthetic Keychain key cleanup failed."
@@ -141,7 +151,9 @@ final class VaultKeyExperiment: ObservableObject {
             if lookupStatus == errSecItemNotFound {
                 defaults.removeObject(forKey: Self.markerKey)
                 hasTestKey = false
-                status = "Synthetic Keychain key is missing; create a new key."
+                status = hasEnvelope
+                    ? "The key is missing. The encrypted fixture is retained until you discard it."
+                    : "The synthetic Keychain key is missing. You can create a new key."
             } else {
                 status = "System authentication did not authorize the key operation."
             }

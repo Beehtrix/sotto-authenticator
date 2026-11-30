@@ -32,6 +32,13 @@ PIN and virtual fingerprint were test setup and were cleared after the run.
 Both Android policies used Android Keystore; the result does not establish
 StrongBox or Trusted Environment protection.
 
+On iOS, creating the synthetic key also handles a missing preferences marker.
+If Keychain reports that the item already exists, the app restores the marker
+and keeps the existing key. If a lookup reports a missing key while an encrypted
+fixture is in memory, the app offers **Discard unreadable synthetic fixture**.
+Key creation becomes available after discard. Ending the process also clears
+the in-memory fixture.
+
 ## Key and plaintext boundaries
 
 - iOS Keychain stores the key bytes protected by the configured access
