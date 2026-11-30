@@ -33,6 +33,10 @@ string and reopens the saved document. It reports success once the length and SH
 digest match. This checks the bytes available from the provider at that moment.
 Cloud upload and recovery on another device require separate verification.
 
+On Android, open **Preview recovery phrase protection** to reveal and hide
+sample words. The preview blocks screen capture and hides the words when the
+window loses focus or the app goes into the background.
+
 The Android app opts out of system backup. On Android 12 and later it also
 excludes its app storage from cloud backup and Android-to-Android transfer.
 A device-bound Keystore key stays on the original device. Documents saved

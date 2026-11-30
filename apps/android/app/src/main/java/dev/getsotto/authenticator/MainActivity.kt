@@ -1,5 +1,6 @@
 package dev.getsotto.authenticator
 
+import android.content.Intent
 import android.os.Bundle
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.UserNotAuthenticatedException
@@ -73,6 +74,11 @@ class MainActivity : FragmentActivity() {
                         Text(code)
                         Text(invalidInputOutcome)
                         DocumentSaveExperiment()
+                        Button(onClick = {
+                            startActivity(Intent(this@MainActivity, RecoveryPhrasePreviewActivity::class.java))
+                        }) {
+                            Text("Preview recovery phrase protection")
+                        }
                         Text("Android Keystore authentication experiment")
                         Button(onClick = {
                             status = createKey(KeyAccessMode.BIOMETRIC_PER_OPERATION)
