@@ -22,10 +22,12 @@ separate function argument.
 Rust wraps the owned encoded buffer before validating the time and parameters.
 The decoder writes into a clearing buffer from the start. A failed decode
 can write part of the seed before returning an error. The output buffer
-clears on drop in that case too. The caller, FFI layer, Base32 decoder,
-compiler and HMAC implementation can retain other copies. Short keys are
-accepted for interoperability with existing authenticator seeds. RFC 6238
-recommends a key whose length matches the HMAC output.
+clears on drop in that case too. Dynamic truncation reads the HMAC digest
+from a fixed-size clearing buffer and returns the 31-bit result. The
+caller, FFI layer, Base32 decoder, compiler and HMAC implementation can
+retain other copies, including HMAC working state. Short keys are accepted
+for interoperability with existing authenticator seeds. RFC 6238 recommends
+a key whose length matches the HMAC output.
 
 ## Interoperability evidence
 
