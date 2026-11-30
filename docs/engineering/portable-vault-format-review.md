@@ -218,8 +218,8 @@ replacing an existing vault. [RFC 9180, Base mode](https://www.rfc-editor.org/rf
 swift -swift-version 6 scripts/check-recovery-recipient.swift
 ```
 
-The probe exercises one host library and uses an ephemeral recipient key
-with synthetic payloads. Independent review still needs to settle
+The generated-key checks use an ephemeral recipient key with synthetic
+payloads on macOS. Independent review still needs to settle
 phrase-to-key derivation, recipient key integrity, sender trust and
 cross-platform interoperability before choosing a portable suite.
 [Probe source](../../scripts/check-recovery-recipient.swift)
@@ -240,6 +240,19 @@ HPKE Auth with DHKEM also depends on the secrecy of the recipient private
 key for its sender-authentication guarantee.
 [RFC 9180, Auth mode](https://www.rfc-editor.org/rfc/rfc9180.html#section-5.1.3) ·
 [Recipient key compromise](https://www.rfc-editor.org/rfc/rfc9180.html#section-9.1.1)
+
+### Published vector check
+
+The script opens the sequence-zero Base and Auth ciphertexts in RFC 9180
+Appendix A.2. It supplies the published recipient key, encapsulation,
+context info and associated data, along with the sender public key for
+Auth mode. CryptoKit returns the expected plaintext for both cases and
+rejects the Base vector when its context info changes.
+[Base vector](https://www.rfc-editor.org/rfc/rfc9180.html#appendix-A.2.1) ·
+[Auth vector](https://www.rfc-editor.org/rfc/rfc9180.html#appendix-A.2.3)
+
+This checks decryption against externally published bytes on macOS.
+Android interoperability and Sotto-specific envelope vectors remain open.
 
 ## Questions for independent review
 

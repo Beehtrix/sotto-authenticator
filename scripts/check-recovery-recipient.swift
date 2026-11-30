@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 
 private let suite = HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly
-private let info = Data("sotto recovery recipient probe".utf8)
+private let probeInfo = Data("sotto recovery recipient probe".utf8)
 private let framing = Data("synthetic framing".utf8)
 
 private struct SealedFixture {
@@ -25,11 +25,11 @@ private func seal(
         sender = try HPKE.Sender(
             recipientKey: recipient,
             ciphersuite: suite,
-            info: info,
+            info: probeInfo,
             authenticatedBy: senderKey
         )
     } else {
-        sender = try HPKE.Sender(recipientKey: recipient, ciphersuite: suite, info: info)
+        sender = try HPKE.Sender(recipientKey: recipient, ciphersuite: suite, info: probeInfo)
     }
     return try SealedFixture(
         encapsulatedKey: sender.encapsulatedKey,
@@ -41,6 +41,7 @@ private func open(
     _ fixture: SealedFixture,
     with key: Curve25519.KeyAgreement.PrivateKey,
     framing: Data,
+    info: Data = probeInfo,
     authenticatedBy trustedSender: Curve25519.KeyAgreement.PublicKey? = nil
 ) throws -> Data {
     var recipient: HPKE.Recipient
@@ -133,4 +134,67 @@ private func checkSenderTrust(recoveryKey: Curve25519.KeyAgreement.PrivateKey) t
     print("Opened the other fixture when its claimed sender key was trusted.")
 }
 
+private func hexBytes(_ hex: String) -> Data {
+    precondition(hex.utf8.count.isMultiple(of: 2), "Expected pairs of hexadecimal digits.")
+    var bytes = Data()
+    var index = hex.startIndex
+    while index != hex.endIndex {
+        let next = hex.index(index, offsetBy: 2)
+        guard let byte = UInt8(hex[index..<next], radix: 16) else {
+            preconditionFailure("Invalid hex in a published fixture.")
+        }
+        bytes.append(byte)
+        index = next
+    }
+    return bytes
+}
+
+private func checkPublishedVectors() throws {
+    // Public RFC 9180 Appendix A.2 vectors, using the first message of each mode.
+    let info = hexBytes("4f6465206f6e2061204772656369616e2055726e")
+    let framing = hexBytes("436f756e742d30")
+    let expected = hexBytes("4265617574792069732074727574682c20747275746820626561757479")
+    let baseRecipient = try Curve25519.KeyAgreement.PrivateKey(
+        rawRepresentation: hexBytes("8057991eef8f1f1af18f4a9491d16a1ce333f695d4db8e38da75975c4478e0fb")
+    )
+    let base = SealedFixture(
+        encapsulatedKey: hexBytes("1afa08d3dec047a643885163f1180476fa7ddb54c6a8029ea33f95796bf2ac4a"),
+        ciphertext: hexBytes(
+            "1c5250d8034ec2b784ba2cfd69dbdb8af406cfe3ff938e131f0def8c8b60b4db" +
+            "21993c62ce81883d2dd1b51a28"
+        )
+    )
+    let basePlaintext = try open(base, with: baseRecipient, framing: framing, info: info)
+    precondition(basePlaintext == expected)
+    print("Matched the published RFC 9180 Base vector.")
+
+    try expectAuthenticationFailure("the published Base vector with changed info") {
+        try open(base, with: baseRecipient, framing: framing, info: probeInfo)
+    }
+
+    let authRecipient = try Curve25519.KeyAgreement.PrivateKey(
+        rawRepresentation: hexBytes("3ca22a6d1cda1bb9480949ec5329d3bf0b080ca4c45879c95eddb55c70b80b82")
+    )
+    let trustedSender = try Curve25519.KeyAgreement.PublicKey(
+        rawRepresentation: hexBytes("f0f4f9e96c54aeed3f323de8534fffd7e0577e4ce269896716bcb95643c8712b")
+    )
+    let auth = SealedFixture(
+        encapsulatedKey: hexBytes("f7674cc8cd7baa5872d1f33dbaffe3314239f6197ddf5ded1746760bfc847e0e"),
+        ciphertext: hexBytes(
+            "ab1a13c9d4f01a87ec3440dbd756e2677bd2ecf9df0ce7ed73869b98e00c09be" +
+            "111cb9fdf077347aeb88e61bdf"
+        )
+    )
+    let authPlaintext = try open(
+        auth,
+        with: authRecipient,
+        framing: framing,
+        info: info,
+        authenticatedBy: trustedSender
+    )
+    precondition(authPlaintext == expected)
+    print("Matched the published RFC 9180 Auth vector.")
+}
+
 try runProbe()
+try checkPublishedVectors()
