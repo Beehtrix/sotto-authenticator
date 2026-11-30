@@ -17,9 +17,20 @@ private enum ProbeError: Error {
 
 private func seal(
     _ plaintext: Data,
-    to recipient: Curve25519.KeyAgreement.PublicKey
+    to recipient: Curve25519.KeyAgreement.PublicKey,
+    authenticatedBy senderKey: Curve25519.KeyAgreement.PrivateKey? = nil
 ) throws -> SealedFixture {
-    var sender = try HPKE.Sender(recipientKey: recipient, ciphersuite: suite, info: info)
+    var sender: HPKE.Sender
+    if let senderKey {
+        sender = try HPKE.Sender(
+            recipientKey: recipient,
+            ciphersuite: suite,
+            info: info,
+            authenticatedBy: senderKey
+        )
+    } else {
+        sender = try HPKE.Sender(recipientKey: recipient, ciphersuite: suite, info: info)
+    }
     return try SealedFixture(
         encapsulatedKey: sender.encapsulatedKey,
         ciphertext: sender.seal(plaintext, authenticating: framing)
@@ -29,14 +40,26 @@ private func seal(
 private func open(
     _ fixture: SealedFixture,
     with key: Curve25519.KeyAgreement.PrivateKey,
-    framing: Data
+    framing: Data,
+    authenticatedBy trustedSender: Curve25519.KeyAgreement.PublicKey? = nil
 ) throws -> Data {
-    var recipient = try HPKE.Recipient(
-        privateKey: key,
-        ciphersuite: suite,
-        info: info,
-        encapsulatedKey: fixture.encapsulatedKey
-    )
+    var recipient: HPKE.Recipient
+    if let trustedSender {
+        recipient = try HPKE.Recipient(
+            privateKey: key,
+            ciphersuite: suite,
+            info: info,
+            encapsulatedKey: fixture.encapsulatedKey,
+            authenticatedBy: trustedSender
+        )
+    } else {
+        recipient = try HPKE.Recipient(
+            privateKey: key,
+            ciphersuite: suite,
+            info: info,
+            encapsulatedKey: fixture.encapsulatedKey
+        )
+    }
     return try recipient.open(fixture.ciphertext, authenticating: framing)
 }
 
@@ -80,6 +103,34 @@ private func runProbe() throws {
     let otherReopened = try open(otherExport, with: recoveryKey, framing: framing)
     precondition(otherReopened == otherPayload)
     print("Opened a second sender's fixture with the same recovery key.")
+
+    try checkSenderTrust(recoveryKey: recoveryKey)
+}
+
+private func checkSenderTrust(recoveryKey: Curve25519.KeyAgreement.PrivateKey) throws {
+    let senderKey = Curve25519.KeyAgreement.PrivateKey()
+    let trustedSender = senderKey.publicKey
+    let otherSender = Curve25519.KeyAgreement.PrivateKey()
+    let payload = Data("synthetic authenticated payload".utf8)
+
+    let sealed = try seal(payload, to: recoveryKey.publicKey, authenticatedBy: senderKey)
+    let reopened = try open(sealed, with: recoveryKey, framing: framing, authenticatedBy: trustedSender)
+    precondition(reopened == payload)
+    print("Opened the Auth-mode fixture with an independently supplied sender key.")
+
+    try expectAuthenticationFailure("an Auth-mode fixture opened in Base mode") {
+        try open(sealed, with: recoveryKey, framing: framing)
+    }
+    let otherSealed = try seal(payload, to: recoveryKey.publicKey, authenticatedBy: otherSender)
+    try expectAuthenticationFailure("an unexpected sender") {
+        try open(otherSealed, with: recoveryKey, framing: framing, authenticatedBy: trustedSender)
+    }
+
+    // Taking the sender key from the untrusted file would let it select its own identity.
+    let claimedSender = otherSender.publicKey
+    let openedWithClaim = try open(otherSealed, with: recoveryKey, framing: framing, authenticatedBy: claimedSender)
+    precondition(openedWithClaim == payload)
+    print("Opened the other fixture when its claimed sender key was trusted.")
 }
 
 try runProbe()
