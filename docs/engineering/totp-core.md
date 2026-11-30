@@ -1,8 +1,8 @@
 # Deterministic TOTP core
 
-PR 02 adds an RFC 6238 code generator to the shared Rust library. Native callers
-provide the Base32 seed, Unix timestamp, and all TOTP parameters. The core does
-not read the system clock or choose implicit defaults.
+The shared Rust library generates RFC 6238 codes. Native callers provide
+the ASCII Base32 seed as bytes, along with the Unix timestamp and TOTP
+parameters. The core uses the supplied time and parameters.
 
 ## Supported inputs
 
@@ -19,13 +19,12 @@ separate function argument.
 
 ## Secret lifetime and limits
 
-The owned encoded string and decoded byte buffer are zeroized on drop where
-supported by the Rust `zeroize` crate. Copies or temporary buffers inside the
-caller, FFI layer, Base32 decoder, compiler, or HMAC implementation are outside
-this guarantee. Short keys are accepted for interoperability with existing
-authenticator seeds; RFC 6238 recommends a key whose length matches the HMAC
-output. This API note and passing published vectors do not certify account
-storage, backups, device security, or the product as a whole.
+Rust wraps the owned encoded buffer before validating the time and parameters.
+The encoded buffer and successfully decoded byte buffer clear on drop.
+The caller, FFI layer, Base32 decoder, compiler and HMAC implementation can
+retain other copies. Short keys are accepted for interoperability with
+existing authenticator seeds. RFC 6238 recommends a key whose length matches
+the HMAC output.
 
 ## Interoperability evidence
 

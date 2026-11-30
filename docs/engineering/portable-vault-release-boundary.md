@@ -30,12 +30,13 @@ changes deliberately.
 
 ## Buffer ownership at the current boundary
 
-Swift encodes strings as UTF-8 and copies them into a Rust buffer. Kotlin
-encodes strings into a byte buffer and copies the bytes into a Rust buffer.
+The TOTP input uses Swift `Data` and Kotlin `ByteArray`. Swift serialises
+the data through a temporary byte array before copying it into a Rust
+buffer. Kotlin writes the byte array directly to a Rust buffer. The bindings
+and the native library must be built from the same interface version.
 
-The TOTP function wraps its Base32 string when decoding starts and wraps the
-decoded seed on success. Timestamp and parameter validation precede decoding.
-Native copies and HMAC working state sit outside those wrappers. A future
-portable vault interface needs an ownership and clearing strategy for
-recovery material and decrypted records across the full native call. These
-observations come from tracing the source and generated bindings.
+Rust wraps the lifted Base32 bytes before timestamp and parameter validation
+and wraps the decoded seed on success. Caller buffers, generated binding
+copies, decoder temporaries and HMAC working state sit outside those
+wrappers. A future portable vault interface needs an ownership and clearing
+strategy across the full native call.
