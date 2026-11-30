@@ -24,6 +24,33 @@ struct VerifiedDocumentTests {
         }
     }
 
+    @Test func propagatesCloseFailureAfterMatchingBytes() throws {
+        try withSavedFile(fixture) { url in
+            #expect(throws: CloseFailure.simulated) {
+                try VerifiedDocument.check(at: url, against: fixture) { handle in
+                    try handle.close()
+                    throw CloseFailure.simulated
+                }
+            }
+        }
+    }
+
+    @Test func preservesMismatchWhenCleanupAlsoFails() throws {
+        try withSavedFile(fixture.dropLast()) { url in
+            var closes = 0
+            #expect(throws: CocoaError(.fileReadCorruptFile)) {
+                try VerifiedDocument.check(at: url, against: fixture) { handle in
+                    closes += 1
+                    try handle.close()
+                    throw CloseFailure.simulated
+                }
+            }
+            #expect(closes == 1)
+        }
+    }
+
+    private enum CloseFailure: Error { case simulated }
+
     @Test func requiresAReadableDestination() throws {
         try withSavedFile(fixture) { url in
             try FileManager.default.removeItem(at: url)
