@@ -96,6 +96,35 @@ impl ReservedExport {
     }
 }
 
+/// Owns the selected bytes after checking their size and public framing.
+pub(super) struct UnauthenticatedExport(FramedEnvelope);
+
+impl UnauthenticatedExport {
+    pub(super) fn read(reader: impl Read) -> Result<Self, PreviewError> {
+        Ok(Self(FramedEnvelope::parse(read_envelope(reader)?)?))
+    }
+
+    pub(super) fn authenticate_with_word_indices(
+        self,
+        indices: &[u16],
+    ) -> Result<AuthenticatedExport, PreviewError> {
+        self.authenticate(parse_word_indices(indices)?)
+    }
+
+    fn authenticate(self, phrase: RecoveryPhrase) -> Result<AuthenticatedExport, PreviewError> {
+        let Self(mut framed) = self;
+        let payload = {
+            let entropy = phrase.entropy().map_err(|_| PreviewError::InvalidPhrase)?;
+            drop(phrase);
+            framed.decrypt(&entropy)?
+        };
+        Ok(AuthenticatedExport(SyntheticVault::from_bytes(
+            payload,
+            MAX_PLAINTEXT_BYTES,
+        )?))
+    }
+}
+
 /// Records from a complete export that passed authentication and schema validation.
 pub(super) struct AuthenticatedExport(SyntheticVault);
 
@@ -106,30 +135,20 @@ impl AuthenticatedExport {
 
     pub(super) fn read(reader: impl Read, phrase: &str) -> Result<Self, PreviewError> {
         let phrase = RecoveryPhrase::parse(phrase).map_err(|_| PreviewError::InvalidPhrase)?;
-        Self::read_with_phrase(reader, phrase)
+        UnauthenticatedExport::read(reader)?.authenticate(phrase)
     }
 
     pub(super) fn read_from_word_indices(
         reader: impl Read,
         indices: &[u16],
     ) -> Result<Self, PreviewError> {
-        let phrase =
-            RecoveryPhrase::from_word_indices(indices).map_err(|_| PreviewError::InvalidPhrase)?;
-        Self::read_with_phrase(reader, phrase)
+        let phrase = parse_word_indices(indices)?;
+        UnauthenticatedExport::read(reader)?.authenticate(phrase)
     }
+}
 
-    fn read_with_phrase(reader: impl Read, phrase: RecoveryPhrase) -> Result<Self, PreviewError> {
-        let mut framed = FramedEnvelope::parse(read_envelope(reader)?)?;
-        let payload = {
-            let entropy = phrase.entropy().map_err(|_| PreviewError::InvalidPhrase)?;
-            drop(phrase);
-            framed.decrypt(&entropy)?
-        };
-        Ok(Self(SyntheticVault::from_bytes(
-            payload,
-            MAX_PLAINTEXT_BYTES,
-        )?))
-    }
+fn parse_word_indices(indices: &[u16]) -> Result<RecoveryPhrase, PreviewError> {
+    RecoveryPhrase::from_word_indices(indices).map_err(|_| PreviewError::InvalidPhrase)
 }
 
 fn read_envelope(mut reader: impl Read) -> Result<Vec<u8>, PreviewError> {
