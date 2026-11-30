@@ -13,10 +13,11 @@ struct SwiftBridgeSmoke {
         )
         precondition(code == "94287082")
         do {
-            _ = try generateTotpCode(secretBase32: Data([0xff]), unixTimeSeconds: 59, parameters: parameters)
-            preconditionFailure("Swift bridge accepted invalid Base32 bytes.")
+            let malformed = Data("MZXW6YTBMZXW6YT!".utf8)
+            _ = try generateTotpCode(secretBase32: malformed, unixTimeSeconds: 59, parameters: parameters)
+            preconditionFailure("Swift bridge accepted a malformed Base32 suffix.")
         } catch TotpError.InvalidSecretEncoding {
-            print("Swift bridge returned the expected synthetic TOTP code and rejected invalid Base32 bytes.")
+            print("Swift bridge returned the expected synthetic TOTP code and rejected a malformed Base32 suffix.")
         }
     }
 }

@@ -20,11 +20,12 @@ separate function argument.
 ## Secret lifetime and limits
 
 Rust wraps the owned encoded buffer before validating the time and parameters.
-The encoded buffer and successfully decoded byte buffer clear on drop.
-The caller, FFI layer, Base32 decoder, compiler and HMAC implementation can
-retain other copies. Short keys are accepted for interoperability with
-existing authenticator seeds. RFC 6238 recommends a key whose length matches
-the HMAC output.
+The decoder writes into a clearing buffer from the start. A failed decode
+can write part of the seed before returning an error. The output buffer
+clears on drop in that case too. The caller, FFI layer, Base32 decoder,
+compiler and HMAC implementation can retain other copies. Short keys are
+accepted for interoperability with existing authenticator seeds. RFC 6238
+recommends a key whose length matches the HMAC output.
 
 ## Interoperability evidence
 
