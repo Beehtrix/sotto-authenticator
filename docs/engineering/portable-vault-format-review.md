@@ -193,6 +193,37 @@ Reviewers still need to assess the workload over the supported lifetime
 and the random-source assumptions across supported platforms, including
 after backup and restore. The example leaves the lifetime limit open.
 
+## Recipient-only export probe
+
+With the current symmetric proposal, a device that exports after local
+unlock needs access to a secret that can also open files made with the same
+phrase. Keeping that secret on the device makes stored exports decryptable
+by anyone who obtains it. Asking for the phrase for each export avoids
+retaining it and adds a recurring entry step.
+
+A recipient-only design could keep an integrity-protected recipient public
+key on the device and reserve the corresponding private key for recovery.
+A macOS probe uses CryptoKit's HPKE base mode with X25519, HKDF-SHA-256 and
+ChaCha20-Poly1305. The sender receives only the public key. The recipient
+opens the fixture using the private key, and a different key or changed
+framing or ciphertext produces an authentication failure.
+
+A second sender with the same public key can also create a fixture that
+opens. Base mode protects the payload and associated data. Sender identity
+requires separate trust, particularly on a fresh installation with no
+local sender history. This matters when a decrypted file can lead to
+replacing an existing vault. [RFC 9180, Base mode](https://www.rfc-editor.org/rfc/rfc9180.html#section-5.1)
+
+```sh
+swift -swift-version 6 scripts/check-recovery-recipient.swift
+```
+
+The probe exercises one host library and uses an ephemeral recipient key
+with synthetic payloads. Independent review still needs to settle
+phrase-to-key derivation, recipient key integrity, sender trust and
+cross-platform interoperability before choosing a portable suite.
+[Probe source](../../scripts/check-recovery-recipient.swift)
+
 ## Questions for independent review
 
 1. Do the authenticated fields bind the complete wrapping record to the
