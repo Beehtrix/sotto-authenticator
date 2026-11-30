@@ -14,12 +14,13 @@ mod snapshot_fixture;
 const MAX_SECRET_BYTES: usize = 128;
 const MAX_BASE32_BYTES: usize = 208;
 
-macro_rules! hmac_calculator {
+macro_rules! truncated_hmac {
     ($digest:ty, $secret:expr, $counter:expr) => {{
         let mut mac =
             Hmac::<$digest>::new_from_slice($secret).expect("HMAC accepts keys of any length");
         mac.update($counter);
-        mac.finalize().into_bytes().to_vec()
+        let digest = Zeroizing::new(mac.finalize().into_bytes().0);
+        truncate_digest(&digest[..])
     }};
 }
 
@@ -93,23 +94,26 @@ pub fn generate_totp_code(
     let secret = decode_secret(secret_base32)?;
     let counter = (unix_time_seconds as u64) / u64::from(parameters.period_seconds);
     let counter_bytes = counter.to_be_bytes();
-    let digest = match parameters.algorithm {
-        TotpAlgorithm::Sha1 => hmac_calculator!(Sha1, &secret, &counter_bytes),
-        TotpAlgorithm::Sha256 => hmac_calculator!(Sha256, &secret, &counter_bytes),
-        TotpAlgorithm::Sha512 => hmac_calculator!(Sha512, &secret, &counter_bytes),
+    let binary = match parameters.algorithm {
+        TotpAlgorithm::Sha1 => truncated_hmac!(Sha1, &secret, &counter_bytes),
+        TotpAlgorithm::Sha256 => truncated_hmac!(Sha256, &secret, &counter_bytes),
+        TotpAlgorithm::Sha512 => truncated_hmac!(Sha512, &secret, &counter_bytes),
     };
 
-    let offset = usize::from(digest[digest.len() - 1] & 0x0f);
-    let binary = (u32::from(digest[offset] & 0x7f) << 24)
-        | (u32::from(digest[offset + 1]) << 16)
-        | (u32::from(digest[offset + 2]) << 8)
-        | u32::from(digest[offset + 3]);
     let modulus = 10_u32.pow(u32::from(parameters.digits));
     Ok(format!(
         "{:0width$}",
         binary % modulus,
         width = usize::from(parameters.digits)
     ))
+}
+
+fn truncate_digest(digest: &[u8]) -> u32 {
+    let offset = usize::from(digest[digest.len() - 1] & 0x0f);
+    (u32::from(digest[offset] & 0x7f) << 24)
+        | (u32::from(digest[offset + 1]) << 16)
+        | (u32::from(digest[offset + 2]) << 8)
+        | u32::from(digest[offset + 3])
 }
 
 fn decode_secret(mut normalized: Zeroizing<Vec<u8>>) -> Result<Zeroizing<Vec<u8>>, TotpError> {
