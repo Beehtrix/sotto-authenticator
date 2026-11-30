@@ -49,9 +49,13 @@ without deleting a key. Discard the current fixture before encrypting another.
 
 - iOS Keychain stores the key bytes protected by the configured access
   control. After authentication, `SecItemCopyMatching` returns those bytes to
-  the app. Swift `Data`, CryptoKit, and allocator copies cannot be guaranteed
-  erased; the experiment clears its mutable local buffer on a best-effort
-  basis.
+  the app. The lookup validates the 32-byte length and constructs a CryptoKit
+  `SymmetricKey` before returning. The creation path still resets its local
+  generation buffer. In a synthetic macOS check, resetting mutable Swift
+  `Data` bridged from immutable `NSData` cleared the Swift value while the
+  original bytes remained intact. The Keychain result and any copies made
+  by the platform or CryptoKit remain outside the app's clearing control.
+  [CryptoKit key initialiser](https://developer.apple.com/documentation/cryptokit/symmetrickey/init%28data%3A%29)
 - Android Keystore does not export the generated key through the API. The
   emulator reported software backing, so the experiment makes no hardware
   security claim. The synthetic plaintext still enters the app process for the

@@ -14,6 +14,7 @@ final class VaultKeyExperiment: ObservableObject {
     private static let defaultService = "dev.getsotto.authenticator.vault-key-spike"
     private static let account = "synthetic-aes-key"
     private static let markerKey = "ios-vault-key-experiment-exists"
+    private static let keyByteCount = 32
     private static let fixture = Data("synthetic local vault fixture v1".utf8)
     private var envelope: Data?
 
@@ -28,7 +29,7 @@ final class VaultKeyExperiment: ObservableObject {
             status = "Discard the synthetic fixture before creating another key."
             return
         }
-        var keyBytes = Data(count: 32)
+        var keyBytes = Data(count: Self.keyByteCount)
         guard keyBytes.withUnsafeMutableBytes({ bytes in
             SecRandomCopyBytes(kSecRandomDefault, bytes.count, bytes.baseAddress!) == errSecSuccess
         }) else {
@@ -70,10 +71,8 @@ final class VaultKeyExperiment: ObservableObject {
     }
 
     func encryptFixture() {
-        guard var keyBytes = retrieveKey(reason: "Authenticate to encrypt the synthetic fixture.") else { return }
-        defer { Self.clear(&keyBytes) }
+        guard let key = retrieveKey(reason: "Authenticate to encrypt the synthetic fixture.") else { return }
         do {
-            let key = SymmetricKey(data: keyBytes)
             guard let sealed = try AES.GCM.seal(Self.fixture, using: key).combined else {
                 status = "Synthetic encryption failed."
                 return
@@ -91,10 +90,8 @@ final class VaultKeyExperiment: ObservableObject {
             status = "Encrypt the synthetic fixture first."
             return
         }
-        guard var keyBytes = retrieveKey(reason: "Authenticate to decrypt the synthetic fixture.") else { return }
-        defer { Self.clear(&keyBytes) }
+        guard let key = retrieveKey(reason: "Authenticate to decrypt the synthetic fixture.") else { return }
         do {
-            let key = SymmetricKey(data: keyBytes)
             var candidate = envelope
             if tampered, !candidate.isEmpty {
                 candidate[candidate.index(before: candidate.endIndex)] ^= 1
@@ -132,7 +129,7 @@ final class VaultKeyExperiment: ObservableObject {
         status = "Synthetic AES key deleted; in-memory fixture discarded."
     }
 
-    private func retrieveKey(reason: String) -> Data? {
+    private func retrieveKey(reason: String) -> SymmetricKey? {
         guard hasTestKey else {
             status = "Create the synthetic AES key first."
             return nil
@@ -147,7 +144,7 @@ final class VaultKeyExperiment: ObservableObject {
 
         var result: CFTypeRef?
         let lookupStatus = SecItemCopyMatching(query as CFDictionary, &result)
-        guard lookupStatus == errSecSuccess, let keyBytes = result as? Data else {
+        guard lookupStatus == errSecSuccess else {
             if lookupStatus == errSecItemNotFound {
                 defaults.removeObject(forKey: Self.markerKey)
                 hasTestKey = false
@@ -155,11 +152,16 @@ final class VaultKeyExperiment: ObservableObject {
                     ? "The key is missing. The encrypted fixture is retained until you discard it."
                     : "The synthetic Keychain key is missing. You can create a new key."
             } else {
-                status = "System authentication did not authorize the key operation."
+                status = "System authentication did not authorise the key operation."
             }
             return nil
         }
-        return keyBytes
+        guard let keyBytes = result as? Data, keyBytes.count == Self.keyByteCount else {
+            status = "The stored synthetic key is invalid."
+            return nil
+        }
+        // Resetting a bridged Data value cannot erase the immutable Keychain result.
+        return SymmetricKey(data: keyBytes)
     }
 
     private var keyQuery: [String: Any] {
@@ -168,9 +170,5 @@ final class VaultKeyExperiment: ObservableObject {
             kSecAttrService as String: service,
             kSecAttrAccount as String: Self.account,
         ]
-    }
-
-    private static func clear(_ data: inout Data) {
-        data.resetBytes(in: 0..<data.count)
     }
 }
