@@ -556,6 +556,24 @@ fileprivate struct FfiConverterString: FfiConverter {
     }
 }
 
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterData: FfiConverterRustBuffer {
+    typealias SwiftType = Data
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Data {
+        let len: Int32 = try readInt(&buf)
+        return Data(try readBytes(&buf, count: Int(len)))
+    }
+
+    public static func write(_ value: Data, into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        writeBytes(&buf, value)
+    }
+}
+
 
 /**
  * Parameters for deterministic TOTP generation.
@@ -829,18 +847,18 @@ public func FfiConverterTypeTotpError_lower(_ value: TotpError) -> RustBuffer {
  * Generate a TOTP code for the supplied Unix timestamp.
  *
  * The caller controls time; this function never reads a system clock. The
- * secret must be Base32-encoded and is accepted with or without RFC 4648
+ * secret must be supplied as ASCII Base32 bytes, with or without RFC 4648
  * padding, in either case. Decoded secrets are limited to 128 bytes.
  *
- * Secret buffers owned here are zeroized on drop where supported. Copies
- * made by the caller, FFI layer, compiler, or HMAC implementation may remain;
- * zeroization is best-effort and is not a guarantee about process memory.
+ * The owned encoded buffer and successfully decoded buffer clear on drop.
+ * Copies made by the caller, FFI layer, decoder, compiler, or HMAC
+ * implementation may remain.
  */
-public func generateTotpCode(secretBase32: String, unixTimeSeconds: Int64, parameters: TotpParameters)throws  -> String  {
+public func generateTotpCode(secretBase32: Data, unixTimeSeconds: Int64, parameters: TotpParameters)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeTotpError_lift) {
         uniffiCallStatus in
     uniffi_authenticator_bridge_fn_func_generate_totp_code(
-        FfiConverterString.lower(secretBase32),
+        FfiConverterData.lower(secretBase32),
         FfiConverterInt64.lower(unixTimeSeconds),
         FfiConverterTypeTotpParameters_lower(parameters),uniffiCallStatus
     )
@@ -872,7 +890,7 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_authenticator_bridge_checksum_func_generate_totp_code() != 34489) {
+    if (uniffi_authenticator_bridge_checksum_func_generate_totp_code() != 3981) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_authenticator_bridge_checksum_func_platform_message() != 58942) {
