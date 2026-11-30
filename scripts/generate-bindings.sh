@@ -4,10 +4,24 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"
 
-cargo build -p authenticator-bridge --lib
-library="$repo_root/target/debug/libauthenticator_bridge.dylib"
+library="$(cargo build -p authenticator-bridge --lib --message-format=json-render-diagnostics |
+  python3 -c '
+import json
+import sys
+
+for line in sys.stdin:
+    message = json.loads(line)
+    if message.get("reason") != "compiler-artifact":
+        continue
+    target = message["target"]
+    if target["name"] != "authenticator_bridge" or "cdylib" not in target["crate_types"]:
+        continue
+    for filename in message["filenames"]:
+        if filename.endswith((".dylib", ".so", ".dll")):
+            print(filename)
+')"
 if [[ ! -f "$library" ]]; then
-  echo "Expected host library at $library" >&2
+  echo "Cargo did not report an authenticator_bridge shared library" >&2
   exit 1
 fi
 
