@@ -24,10 +24,12 @@ The decoder writes into a clearing buffer from the start. A failed decode
 can write part of the seed before returning an error. The output buffer
 clears on drop in that case too. Dynamic truncation reads the HMAC digest
 from a fixed-size clearing buffer and returns the 31-bit result. The
-caller, FFI layer, Base32 decoder, compiler and HMAC implementation can
-retain other copies, including HMAC working state. Short keys are accepted
-for interoperability with existing authenticator seeds. RFC 6238 recommends
-a key whose length matches the HMAC output.
+SHA-1, SHA-256 and SHA-512 cores used for the inner and outer HMAC states
+also clear when dropped. The HMAC implementation's temporary key block
+and inner digest, plus caller, FFI, decoder and compiler copies, remain
+outside those guarantees. Short keys are accepted for interoperability
+with existing authenticator seeds. RFC 6238 recommends a key whose length
+matches the HMAC output.
 
 ## Interoperability evidence
 
