@@ -36,9 +36,10 @@ Cloud upload and recovery on another device require separate verification.
 Open **Preview recovery phrase protection** on either platform to reveal and
 hide sample words. Android blocks capture of the preview and hides the words
 when the window loses focus. iOS hides the words when the scene becomes inactive
-or reports active capture, and warns after a screenshot. On Android, the
-preview also lets you practise entering the sample words using buttons. The
-entry clears when the window loses focus.
+or reports active capture, and warns after a screenshot. Both previews let
+you practise entering the sample words using buttons. Android clears a partial
+entry when the window loses focus. iOS clears it when the scene becomes
+inactive, capture starts or iOS reports a screenshot.
 
 The Android app opts out of system backup. On Android 12 and later it also
 excludes its app storage from cloud backup and Android-to-Android transfer.
