@@ -224,6 +224,23 @@ phrase-to-key derivation, recipient key integrity, sender trust and
 cross-platform interoperability before choosing a portable suite.
 [Probe source](../../scripts/check-recovery-recipient.swift)
 
+### Trusted sender key probe
+
+The same script also exercises HPKE Auth mode. It gives the export side a
+separate sender private key and gives restore the expected sender public
+key from outside the fixture. The fixture opens with that key. Restore
+rejects an export made by another sender when it uses the original trusted
+key, and the Auth-mode fixture fails when opened in Base mode.
+
+The other export opens if restore accepts the other sender's claimed key.
+Any sender key carried in an export therefore needs a trust decision that
+is independent of the file. A fresh installation needs a way to obtain the
+expected public key before claiming that it has authenticated the sender.
+HPKE Auth with DHKEM also depends on the secrecy of the recipient private
+key for its sender-authentication guarantee.
+[RFC 9180, Auth mode](https://www.rfc-editor.org/rfc/rfc9180.html#section-5.1.3) ·
+[Recipient key compromise](https://www.rfc-editor.org/rfc/rfc9180.html#section-9.1.1)
+
 ## Questions for independent review
 
 1. Do the authenticated fields bind the complete wrapping record to the
