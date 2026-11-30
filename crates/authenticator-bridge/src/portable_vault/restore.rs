@@ -39,6 +39,7 @@ pub(super) enum PreviewError {
     InvalidFile,
     UnsupportedFormat,
     CannotOpen,
+    PayloadAuthenticationFailed,
 }
 
 impl From<ExportError> for PreviewError {
@@ -48,8 +49,9 @@ impl From<ExportError> for PreviewError {
                 Self::InvalidFile
             }
             ExportError::UnsupportedSuite => Self::UnsupportedFormat,
-            // Keep one failure for a valid but wrong phrase and either failed tag.
-            ExportError::AuthenticationFailed => Self::CannotOpen,
+            // A wrong phrase and a damaged wrapping record fail at the same check.
+            ExportError::WrappingAuthenticationFailed => Self::CannotOpen,
+            ExportError::PayloadAuthenticationFailed => Self::PayloadAuthenticationFailed,
             // These errors come from sealing. Keep their details out of preview errors.
             ExportError::RandomnessUnavailable | ExportError::EncryptionFailed => Self::CannotOpen,
         }
