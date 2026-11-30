@@ -67,18 +67,19 @@ pub enum TotpError {
 /// Generate a TOTP code for the supplied Unix timestamp.
 ///
 /// The caller controls time; this function never reads a system clock. The
-/// secret must be Base32-encoded and is accepted with or without RFC 4648
+/// secret must be supplied as ASCII Base32 bytes, with or without RFC 4648
 /// padding, in either case. Decoded secrets are limited to 128 bytes.
 ///
-/// Secret buffers owned here are zeroized on drop where supported. Copies
-/// made by the caller, FFI layer, compiler, or HMAC implementation may remain;
-/// zeroization is best-effort and is not a guarantee about process memory.
+/// The owned encoded buffer and successfully decoded buffer clear on drop.
+/// Copies made by the caller, FFI layer, decoder, compiler, or HMAC
+/// implementation may remain.
 #[uniffi::export]
 pub fn generate_totp_code(
-    secret_base32: String,
+    secret_base32: Vec<u8>,
     unix_time_seconds: i64,
     parameters: TotpParameters,
 ) -> Result<String, TotpError> {
+    let secret_base32 = Zeroizing::new(secret_base32);
     if unix_time_seconds < 0 {
         return Err(TotpError::InvalidTimestamp);
     }
@@ -111,8 +112,7 @@ pub fn generate_totp_code(
     ))
 }
 
-fn decode_secret(secret_base32: String) -> Result<Zeroizing<Vec<u8>>, TotpError> {
-    let mut normalized = Zeroizing::new(secret_base32);
+fn decode_secret(mut normalized: Zeroizing<Vec<u8>>) -> Result<Zeroizing<Vec<u8>>, TotpError> {
     if normalized.is_empty() {
         return Err(TotpError::EmptySecret);
     }
@@ -121,14 +121,14 @@ fn decode_secret(secret_base32: String) -> Result<Zeroizing<Vec<u8>>, TotpError>
     }
 
     normalized.make_ascii_uppercase();
-    let decoder = if normalized.as_bytes().contains(&b'=') {
+    let decoder = if normalized.contains(&b'=') {
         &BASE32
     } else {
         &BASE32_NOPAD
     };
     let decoded = Zeroizing::new(
         decoder
-            .decode(normalized.as_bytes())
+            .decode(&normalized)
             .map_err(|_| TotpError::InvalidSecretEncoding)?,
     );
     if decoded.is_empty() {
@@ -159,8 +159,8 @@ mod tests {
         }
     }
 
-    fn base32(bytes: &[u8]) -> String {
-        BASE32_NOPAD.encode(bytes)
+    fn base32(bytes: &[u8]) -> Vec<u8> {
+        BASE32_NOPAD.encode(bytes).into_bytes()
     }
 
     #[test]
@@ -215,7 +215,7 @@ mod tests {
 
     #[test]
     fn accepts_lowercase_unpadded_and_padded_base32() {
-        let lower = base32(b"12345678901234567890").to_lowercase();
+        let lower = base32(b"12345678901234567890").to_ascii_lowercase();
         assert_eq!(
             generate_totp_code(lower, 59, parameters(TotpAlgorithm::Sha1, 8)),
             Ok("94287082".to_owned())
@@ -226,11 +226,15 @@ mod tests {
         let unpadded = BASE32_NOPAD.encode(raw_seed);
         assert!(padded.ends_with('='));
         assert_eq!(
-            generate_totp_code(padded, 59, parameters(TotpAlgorithm::Sha1, 8)),
+            generate_totp_code(padded.into_bytes(), 59, parameters(TotpAlgorithm::Sha1, 8)),
             Ok("76798304".to_owned())
         );
         assert_eq!(
-            generate_totp_code(unpadded, 59, parameters(TotpAlgorithm::Sha1, 8)),
+            generate_totp_code(
+                unpadded.into_bytes(),
+                59,
+                parameters(TotpAlgorithm::Sha1, 8)
+            ),
             Ok("76798304".to_owned())
         );
     }
@@ -299,7 +303,7 @@ mod tests {
         let params = parameters(TotpAlgorithm::Sha1, 8);
         assert_eq!(
             generate_totp_code(
-                "A".to_owned(),
+                b"A".to_vec(),
                 0,
                 TotpParameters {
                     period_seconds: 0,
@@ -310,22 +314,25 @@ mod tests {
         );
         for digits in [5, 9] {
             assert_eq!(
-                generate_totp_code("A".to_owned(), 0, parameters(TotpAlgorithm::Sha1, digits)),
+                generate_totp_code(b"A".to_vec(), 0, parameters(TotpAlgorithm::Sha1, digits)),
                 Err(TotpError::InvalidDigits)
             );
         }
         assert_eq!(
-            generate_totp_code(String::new(), 0, params),
+            generate_totp_code(Vec::new(), 0, params),
             Err(TotpError::EmptySecret)
         );
-        assert_eq!(
-            generate_totp_code("SENSITIVE-SEED".to_owned(), 0, params),
-            Err(TotpError::InvalidSecretEncoding)
-        );
-        assert_eq!(
-            generate_totp_code("A=======".to_owned(), 0, params),
-            Err(TotpError::InvalidSecretEncoding)
-        );
+        for invalid in [
+            b"SENSITIVE-SEED".as_slice(),
+            b"A=======",
+            &[0xff],
+            b"ABCD\0",
+        ] {
+            assert_eq!(
+                generate_totp_code(invalid.to_vec(), 0, params),
+                Err(TotpError::InvalidSecretEncoding)
+            );
+        }
         assert_eq!(
             TotpError::InvalidSecretEncoding.to_string(),
             "secret must be valid Base32"

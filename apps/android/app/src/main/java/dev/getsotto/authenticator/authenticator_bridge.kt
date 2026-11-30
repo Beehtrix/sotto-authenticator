@@ -816,7 +816,7 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
-    if ((lib.uniffi_authenticator_bridge_checksum_func_generate_totp_code() and 0xFFFF) != 34489) {
+    if ((lib.uniffi_authenticator_bridge_checksum_func_generate_totp_code() and 0xFFFF) != 3981) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_authenticator_bridge_checksum_func_platform_message() and 0xFFFF) != 58942) {
@@ -1042,6 +1042,25 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
         val byteBuf = toUtf8(value)
         buf.putInt(byteBuf.limit())
         buf.put(byteBuf)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
+    override fun read(buf: ByteBuffer): ByteArray {
+        val len = buf.getInt()
+        val byteArr = ByteArray(len)
+        buf.get(byteArr)
+        return byteArr
+    }
+    override fun allocationSize(value: ByteArray): ULong {
+        return 4UL + value.size.toULong()
+    }
+    override fun write(value: ByteArray, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        buf.put(value)
     }
 }
 
@@ -1286,20 +1305,20 @@ public object FfiConverterTypeTotpError : FfiConverterRustBuffer<TotpException> 
          * Generate a TOTP code for the supplied Unix timestamp.
          *
          * The caller controls time; this function never reads a system clock. The
-         * secret must be Base32-encoded and is accepted with or without RFC 4648
+         * secret must be supplied as ASCII Base32 bytes, with or without RFC 4648
          * padding, in either case. Decoded secrets are limited to 128 bytes.
          *
-         * Secret buffers owned here are zeroized on drop where supported. Copies
-         * made by the caller, FFI layer, compiler, or HMAC implementation may remain;
-         * zeroization is best-effort and is not a guarantee about process memory.
+         * The owned encoded buffer and successfully decoded buffer clear on drop.
+         * Copies made by the caller, FFI layer, decoder, compiler, or HMAC
+         * implementation may remain.
          */
-    @Throws(TotpException::class) fun `generateTotpCode`(`secretBase32`: kotlin.String, `unixTimeSeconds`: kotlin.Long, `parameters`: TotpParameters): kotlin.String {
+    @Throws(TotpException::class) fun `generateTotpCode`(`secretBase32`: kotlin.ByteArray, `unixTimeSeconds`: kotlin.Long, `parameters`: TotpParameters): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCallWithError(TotpException) { _status ->
     UniffiLib.uniffi_authenticator_bridge_fn_func_generate_totp_code(
 
 
-        FfiConverterString.lower(`secretBase32`),
+        FfiConverterByteArray.lower(`secretBase32`),
         FfiConverterLong.lower(`unixTimeSeconds`),
         FfiConverterTypeTotpParameters.lower(`parameters`),_status)
 }

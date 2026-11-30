@@ -40,7 +40,7 @@ class MainActivity : FragmentActivity() {
         )
         val code = try {
             generateTotpCode(
-                secretBase32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", // gitleaks:allow -- public RFC 6238 Appendix B test vector, not a credential
+                secretBase32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".encodeToByteArray(), // gitleaks:allow - public RFC 6238 Appendix B fixture
                 unixTimeSeconds = 59L,
                 parameters = parameters,
             )
@@ -49,7 +49,7 @@ class MainActivity : FragmentActivity() {
         }
         val invalidInputOutcome = try {
             generateTotpCode(
-                secretBase32 = "NOT*BASE32",
+                secretBase32 = byteArrayOf(0xff.toByte()),
                 unixTimeSeconds = 59L,
                 parameters = parameters,
             )
