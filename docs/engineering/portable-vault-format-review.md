@@ -70,9 +70,10 @@ cryptographic and platform review. [ADR 0005](../decisions/0005-portable-encrypt
   [POLYVAL drop implementation](https://docs.rs/polyval/0.7.3/src/polyval/lib.rs.html) ·
   [Rust tests](../../crates/authenticator-bridge/src/portable_vault/tests.rs)
 - **Wrapping key derivation.** The extracted key clears after expansion and
-  the wrapping key clears before payload encryption or decryption. Test
-  builds enable clearing for the SHA-256 core state used by HMAC. Temporary
-  HMAC key blocks and other library copies still need review.
+  the wrapping key clears before payload encryption or decryption. The
+  SHA-256 core state used by HMAC clears on drop through the same dependency
+  feature as release builds. Temporary HMAC key blocks and other library
+  copies still need review.
   [Key derivation](../../crates/authenticator-bridge/src/portable_vault.rs)
 - **Recovery rotation.** A host test seals a second export with a different
   phrase. Each file opens with its own phrase. After restoring the newer

@@ -20,8 +20,9 @@ The check reads Cargo's recorded source inputs and normal dependency graph for
 each mobile target. The bridge's direct `tempfile` dependency is test-only.
 UniFFI also depends on `tempfile` transitively. The check also rejects
 AES-GCM and other fixture dependencies in the normal graph. It rejects
-fixture features on shared crates, including `zeroize` on AES and SHA-2,
-`rc` on Serde and `serde` on Zeroize.
+fixture features on shared crates, including `zeroize` on AES, `rc` on
+Serde and `serde` on Zeroize. It requires `zeroize` on SHA-1 and SHA-2
+for the hash cores that TOTP uses.
 
 The check compares the UniFFI entry points in each packaged iOS static
 archive and Android shared library with those in the generated Swift, C and
@@ -38,6 +39,7 @@ and the native library must be built from the same interface version.
 Rust wraps the lifted Base32 bytes before timestamp and parameter validation.
 It also wraps the output before the decoder can write any bytes, so partial
 output from a rejected seed clears on drop. Caller buffers, generated
-binding copies, decoder temporaries and HMAC working state sit outside those
-wrappers. A future portable vault interface needs an ownership and clearing
-strategy across the full native call.
+binding copies, decoder temporaries and HMAC's temporary key block and
+inner digest sit outside those wrappers. The SHA cores retained by HMAC
+clear on drop. A future portable vault interface needs an ownership and
+clearing strategy across the full native call.
