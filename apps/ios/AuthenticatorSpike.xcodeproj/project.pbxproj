@@ -10,9 +10,12 @@
 		1810A5B68C4B6B0DBA0ED491 /* ProtectedKeyExperiment.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9FD8B68AF86A74F57B5C43B /* ProtectedKeyExperiment.swift */; };
 		677A94F3C51634140BB2F599 /* authenticator_bridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 706CDBDD56D1ECB5D2B048A4 /* authenticator_bridge.swift */; };
 		9C30EDE3077AD7D333A116E1 /* VaultKeyExperiment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3898E127007E3C5D9C5C56FD /* VaultKeyExperiment.swift */; };
+		B3048C97AC6D98E001612A4D /* VerifiedDocumentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B609F91C773FEEBC106432F7 /* VerifiedDocumentTests.swift */; };
 		BBD84968578597F1CBB2725D /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFE256014C46BCA67C2179AF /* ContentView.swift */; };
+		C68A56B5EB81C976BB79C17E /* VerifiedDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = C23316B1F1515148E157085C /* VerifiedDocument.swift */; };
 		EE206A4E3D701942096BEFE6 /* AuthenticatorCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = B3C6C4A46B6C4E065D5D4444 /* AuthenticatorCore.xcframework */; };
 		EF0CF91D4D238A535AE50F44 /* AuthenticatorSpikeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8700FBDD94251292D90755DB /* AuthenticatorSpikeApp.swift */; };
+		FBF80DD02BF18304E1CD48D5 /* VerifiedDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = C23316B1F1515148E157085C /* VerifiedDocument.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -20,9 +23,12 @@
 		3898E127007E3C5D9C5C56FD /* VaultKeyExperiment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultKeyExperiment.swift; sourceTree = "<group>"; };
 		41A217F0C9C43CD2599738A0 /* authenticator_bridgeFFI.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = authenticator_bridgeFFI.h; sourceTree = "<group>"; };
 		706CDBDD56D1ECB5D2B048A4 /* authenticator_bridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = authenticator_bridge.swift; sourceTree = "<group>"; };
+		8540B1204E40071BFC577755 /* VerifiedDocumentTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VerifiedDocumentTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8700FBDD94251292D90755DB /* AuthenticatorSpikeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthenticatorSpikeApp.swift; sourceTree = "<group>"; };
 		B3C6C4A46B6C4E065D5D4444 /* AuthenticatorCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = AuthenticatorCore.xcframework; path = ../../build/ios/AuthenticatorCore.xcframework; sourceTree = "<group>"; };
+		B609F91C773FEEBC106432F7 /* VerifiedDocumentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VerifiedDocumentTests.swift; sourceTree = "<group>"; };
 		BFE256014C46BCA67C2179AF /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		C23316B1F1515148E157085C /* VerifiedDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VerifiedDocument.swift; sourceTree = "<group>"; };
 		F035DB40393573393743301E /* AuthenticatorSpike.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AuthenticatorSpike.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F9FD8B68AF86A74F57B5C43B /* ProtectedKeyExperiment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedKeyExperiment.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -39,6 +45,14 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		203DB9D4B0D18169AF04739A /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				B609F91C773FEEBC106432F7 /* VerifiedDocumentTests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
 		3200BD572A7F0D250A9F8667 /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
@@ -51,6 +65,7 @@
 			isa = PBXGroup;
 			children = (
 				9F282ACBFE94144C2BFDA1BE /* Authenticator */,
+				203DB9D4B0D18169AF04739A /* Tests */,
 				3200BD572A7F0D250A9F8667 /* Frameworks */,
 				A86782B1382DC169A972F688 /* Products */,
 			);
@@ -63,6 +78,7 @@
 				BFE256014C46BCA67C2179AF /* ContentView.swift */,
 				F9FD8B68AF86A74F57B5C43B /* ProtectedKeyExperiment.swift */,
 				3898E127007E3C5D9C5C56FD /* VaultKeyExperiment.swift */,
+				C23316B1F1515148E157085C /* VerifiedDocument.swift */,
 				D830528431D5EB932404BFEB /* Generated */,
 			);
 			path = Authenticator;
@@ -72,6 +88,7 @@
 			isa = PBXGroup;
 			children = (
 				F035DB40393573393743301E /* AuthenticatorSpike.app */,
+				8540B1204E40071BFC577755 /* VerifiedDocumentTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -107,6 +124,23 @@
 			productReference = F035DB40393573393743301E /* AuthenticatorSpike.app */;
 			productType = "com.apple.product-type.application";
 		};
+		33A6144528875564CAD92067 /* VerifiedDocumentTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 183CDD2684936E86F1AFFB2E /* Build configuration list for PBXNativeTarget "VerifiedDocumentTests" */;
+			buildPhases = (
+				C3A9B60B382BE4EE0368AFBF /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = VerifiedDocumentTests;
+			packageProductDependencies = (
+			);
+			productName = VerifiedDocumentTests;
+			productReference = 8540B1204E40071BFC577755 /* VerifiedDocumentTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -133,11 +167,21 @@
 			projectRoot = "";
 			targets = (
 				0DC08A9EA2546A9840ED1005 /* AuthenticatorSpike */,
+				33A6144528875564CAD92067 /* VerifiedDocumentTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXSourcesBuildPhase section */
+		C3A9B60B382BE4EE0368AFBF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C68A56B5EB81C976BB79C17E /* VerifiedDocument.swift in Sources */,
+				B3048C97AC6D98E001612A4D /* VerifiedDocumentTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		EF01CAFB91D964B559067551 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -146,6 +190,7 @@
 				BBD84968578597F1CBB2725D /* ContentView.swift in Sources */,
 				1810A5B68C4B6B0DBA0ED491 /* ProtectedKeyExperiment.swift in Sources */,
 				9C30EDE3077AD7D333A116E1 /* VaultKeyExperiment.swift in Sources */,
+				FBF80DD02BF18304E1CD48D5 /* VerifiedDocument.swift in Sources */,
 				677A94F3C51634140BB2F599 /* authenticator_bridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -234,6 +279,38 @@
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		6F4CBB254876427457099BE1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.getsotto.authenticator.VerifiedDocumentTests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		7B5C980EC64F669F01AC0266 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.getsotto.authenticator.VerifiedDocumentTests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -336,6 +413,15 @@
 			buildConfigurations = (
 				7C09959035B51202A0C03815 /* Debug */,
 				1D69334B41B83C4C84240BF6 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		183CDD2684936E86F1AFFB2E /* Build configuration list for PBXNativeTarget "VerifiedDocumentTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6F4CBB254876427457099BE1 /* Debug */,
+				7B5C980EC64F669F01AC0266 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
