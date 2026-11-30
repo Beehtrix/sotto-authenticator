@@ -33,7 +33,8 @@ enum ExportError {
     InvalidSize,
     InvalidHeader,
     UnsupportedSuite,
-    AuthenticationFailed,
+    WrappingAuthenticationFailed,
+    PayloadAuthenticationFailed,
     InvalidPayload,
     RandomnessUnavailable,
     EncryptionFailed,
@@ -183,7 +184,7 @@ impl FramedEnvelope {
                     &mut data_key[..],
                     Tag::from_slice(&envelope[WRAPPED_KEY_END..WRAP_END]),
                 )
-                .map_err(|_| ExportError::AuthenticationFailed)?;
+                .map_err(|_| ExportError::WrappingAuthenticationFailed)?;
         }
 
         let (prefix, body) = envelope.split_at_mut(PAYLOAD_START);
@@ -197,7 +198,7 @@ impl FramedEnvelope {
                 payload,
                 Tag::from_slice(tag),
             )
-            .map_err(|_| ExportError::AuthenticationFailed)?;
+            .map_err(|_| ExportError::PayloadAuthenticationFailed)?;
 
         Ok(payload)
     }

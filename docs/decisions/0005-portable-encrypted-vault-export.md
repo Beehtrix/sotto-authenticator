@@ -45,10 +45,13 @@ test builds. [Snapshot interoperability findings](../engineering/cross-platform-
   Version the payload schema independently of the envelope. Keep all vault
   records and metadata encrypted. Leave the envelope unpadded for the first
   format, which exposes the format identifier and encoded vault size.
-- Prompt users to check the phrase when its syntax or checksum fails. Use one
-  open failure result for a syntactically valid wrong phrase and either
-  authentication failure. Authenticate and validate the entire export before
-  preview or replacement.
+- Check the file size and public header before prompting for the phrase.
+  Prompt users to check the phrase when its syntax or checksum fails. Use one
+  open failure result if the wrapping record fails authentication, which can
+  happen with a different phrase or a changed record. If the wrapping record
+  verifies but the payload fails authentication, give a distinct result that
+  lets the client tell the user the file may be damaged or incomplete.
+  Authenticate and validate the entire export before preview or replacement.
 - Include a vault identifier, export counter and issue date in the encrypted
   payload. Show the date and counter at preview. Require explicit confirmation
   before replacing a vault and warn if the counter is at or below the

@@ -69,7 +69,7 @@ fn a_reentered_recovery_phrase_opens_a_synthetic_export() {
     let wrong_phrase = RecoveryPhrase::generate().unwrap();
     assert_eq!(
         open(&envelope, &wrong_phrase.entropy().unwrap()).err(),
-        Some(ExportError::AuthenticationFailed)
+        Some(ExportError::WrappingAuthenticationFailed)
     );
 }
 
@@ -133,22 +133,31 @@ fn checks_file_size_and_public_framing_before_phrase_entry() {
 }
 
 #[test]
-fn a_file_that_passes_framing_still_requires_authentication() {
+fn checked_file_distinguishes_wrapping_and_payload_failures() {
     use restore::{PreviewError, UnauthenticatedExport};
 
-    let mut envelope = HEXLOWER.decode(NODE_ENVELOPE.as_bytes()).unwrap();
-    *envelope.last_mut().unwrap() ^= 1;
-    let checked = UnauthenticatedExport::read(envelope.as_slice()).unwrap();
+    let envelope = HEXLOWER.decode(NODE_ENVELOPE.as_bytes()).unwrap();
     let indices: Vec<u16> = bip39::Mnemonic::from_entropy(&node_entropy()[..])
         .unwrap()
         .word_indices()
         .map(|index| index as u16)
         .collect();
 
-    assert_eq!(
-        checked.authenticate_with_word_indices(&indices).err(),
-        Some(PreviewError::CannotOpen)
-    );
+    for (offset, error) in [
+        (WRAPPED_KEY_END, PreviewError::CannotOpen),
+        (
+            envelope.len() - 1,
+            PreviewError::PayloadAuthenticationFailed,
+        ),
+    ] {
+        let mut modified = envelope.clone();
+        modified[offset] ^= 1;
+        let checked = UnauthenticatedExport::read(modified.as_slice()).unwrap();
+        assert_eq!(
+            checked.authenticate_with_word_indices(&indices).err(),
+            Some(error)
+        );
+    }
 }
 
 #[test]
@@ -283,7 +292,7 @@ fn matches_the_independent_populated_vault_envelope() {
     replaced[SALT_END..WRAP_END].copy_from_slice(&replacement_record);
     assert_eq!(
         open(&replaced, &entropy).err(),
-        Some(ExportError::AuthenticationFailed)
+        Some(ExportError::PayloadAuthenticationFailed)
     );
 
     let size_limit = fixture.size_limit;
@@ -331,7 +340,7 @@ fn rejects_a_valid_replacement_wrapper_for_the_same_data_key() {
     envelope[WRAPPED_KEY_END..WRAP_END].copy_from_slice(&alternate_tag);
     assert_eq!(
         open(&envelope, &entropy).err(),
-        Some(ExportError::AuthenticationFailed)
+        Some(ExportError::PayloadAuthenticationFailed)
     );
 }
 
@@ -343,7 +352,7 @@ fn rejects_incomplete_unsupported_and_altered_envelopes() {
         let error = if end < OVERHEAD {
             ExportError::InvalidSize
         } else {
-            ExportError::AuthenticationFailed
+            ExportError::PayloadAuthenticationFailed
         };
         assert_eq!(
             open(&envelope[..end], &entropy).err(),
@@ -356,13 +365,13 @@ fn rejects_incomplete_unsupported_and_altered_envelopes() {
         (4, ExportError::UnsupportedSuite),
         (5, ExportError::UnsupportedSuite),
         (7, ExportError::InvalidHeader),
-        (HEADER.len(), ExportError::AuthenticationFailed),
-        (SALT_END, ExportError::AuthenticationFailed),
-        (WRAP_NONCE_END, ExportError::AuthenticationFailed),
-        (WRAPPED_KEY_END, ExportError::AuthenticationFailed),
-        (WRAP_END, ExportError::AuthenticationFailed),
-        (PAYLOAD_START, ExportError::AuthenticationFailed),
-        (envelope.len() - 1, ExportError::AuthenticationFailed),
+        (HEADER.len(), ExportError::WrappingAuthenticationFailed),
+        (SALT_END, ExportError::WrappingAuthenticationFailed),
+        (WRAP_NONCE_END, ExportError::WrappingAuthenticationFailed),
+        (WRAPPED_KEY_END, ExportError::WrappingAuthenticationFailed),
+        (WRAP_END, ExportError::PayloadAuthenticationFailed),
+        (PAYLOAD_START, ExportError::PayloadAuthenticationFailed),
+        (envelope.len() - 1, ExportError::PayloadAuthenticationFailed),
     ] {
         let mut changed = envelope.clone();
         changed[offset] ^= 1;
@@ -370,13 +379,13 @@ fn rejects_incomplete_unsupported_and_altered_envelopes() {
     }
     assert_eq!(
         open(&envelope, &Zeroizing::new([0xff; KEY_BYTES])).err(),
-        Some(ExportError::AuthenticationFailed)
+        Some(ExportError::WrappingAuthenticationFailed)
     );
     let mut trailing = envelope;
     trailing.push(0);
     assert_eq!(
         open(&trailing, &entropy).err(),
-        Some(ExportError::AuthenticationFailed)
+        Some(ExportError::PayloadAuthenticationFailed)
     );
 }
 
@@ -880,12 +889,18 @@ fn rejects_invalid_phrase_or_export_before_returning_any_preview() {
             .err(),
         Some(PreviewError::CannotOpen)
     );
-    for offset in [WRAPPED_KEY_END, envelope.len() - 1] {
+    for (offset, error) in [
+        (WRAPPED_KEY_END, PreviewError::CannotOpen),
+        (
+            envelope.len() - 1,
+            PreviewError::PayloadAuthenticationFailed,
+        ),
+    ] {
         let mut tampered = envelope.clone();
         tampered[offset] ^= 1;
         assert_eq!(
             state.prepare_restore(tampered.as_slice(), &phrase).err(),
-            Some(PreviewError::CannotOpen)
+            Some(error)
         );
     }
     let invalid_payload = seal(b"{}", &entropy, ExportRandomness::generate().unwrap()).unwrap();

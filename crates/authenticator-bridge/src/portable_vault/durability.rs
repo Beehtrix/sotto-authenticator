@@ -567,6 +567,8 @@ fn rejected_file_imports_preserve_the_stored_vault_and_history() {
     let sealed = export(&incoming, &entropy).unwrap();
     let mut modified = sealed.clone();
     *modified.last_mut().unwrap() ^= 1;
+    let mut damaged_wrapper = sealed.clone();
+    damaged_wrapper[super::WRAPPED_KEY_END] ^= 1;
     let mut unsupported = sealed.clone();
     unsupported[4] ^= 1;
     let mut malformed = sealed.clone();
@@ -582,7 +584,8 @@ fn rejected_file_imports_preserve_the_stored_vault_and_history() {
         ),
         (unsupported, &phrase, PreviewError::UnsupportedFormat),
         (malformed, &phrase, PreviewError::InvalidFile),
-        (modified, &phrase, PreviewError::CannotOpen),
+        (modified, &phrase, PreviewError::PayloadAuthenticationFailed),
+        (damaged_wrapper, &phrase, PreviewError::CannotOpen),
         (sealed, &wrong_phrase, PreviewError::CannotOpen),
         (invalid_payload, &phrase, PreviewError::InvalidFile),
     ] {
@@ -630,11 +633,15 @@ fn unreadable_stored_vault_cannot_advance_the_export_counter() {
 
     assert!(matches!(
         load_state(&db, None),
-        Err(FixtureError::Envelope(ExportError::AuthenticationFailed))
+        Err(FixtureError::Envelope(
+            ExportError::PayloadAuthenticationFailed
+        ))
     ));
     assert!(matches!(
         reserve_durably(&mut db, 1),
-        Err(FixtureError::Envelope(ExportError::AuthenticationFailed))
+        Err(FixtureError::Envelope(
+            ExportError::PayloadAuthenticationFailed
+        ))
     ));
     drop(db);
 
