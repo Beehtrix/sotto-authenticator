@@ -324,12 +324,32 @@ Existing exports continue to open with the words used when they were
 sealed. The generation counts changes to the recovery recipient. It is
 separate from the export counter. The expected generation comes from
 outside the record. Replaying both the active state and its matching
-recipient record is still possible in this model. Native key storage,
-atomic rotation and full-state rollback detection remain open.
+recipient record is still possible in this model. Native key storage and
+full-state rollback detection remain open.
 [Synthetic recipient probe](../../crates/authenticator-bridge/src/portable_vault/recovery_recipient.rs)
 
 ```sh
 cargo test --locked -p authenticator-bridge portable_vault::recovery_recipient
+```
+
+### Interrupted recipient rotation
+
+In the host SQLite fixture, one transaction updates the protected recipient
+and its generation in the same row. The update requires the expected
+generation to match the stored one. The test flushes a staged rotation and
+exits the writer process before commit. Reopening the database recovers the
+old record and generation, which can still seal an export for the old
+recipient. A retry commits both values, and reopening then yields a record
+that seals for the new recipient. A stale retry leaves the committed row
+intact. [SQLite rollback journals](https://www.sqlite.org/atomiccommit.html#hot_rollback_journals)
+
+This test covers interruption of the host process. Native storage,
+power-loss behaviour and whole-state rollback detection still need
+separate evidence.
+[Host rotation fixture](../../crates/authenticator-bridge/src/portable_vault/recovery_recipient/durability.rs)
+
+```sh
+cargo test --locked -p authenticator-bridge interrupted_recipient_rotation_preserves_the_old_generation_until_commit
 ```
 
 ## Questions for independent review
