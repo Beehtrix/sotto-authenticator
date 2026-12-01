@@ -251,8 +251,24 @@ rejects the Base vector when its context info changes.
 [Base vector](https://www.rfc-editor.org/rfc/rfc9180.html#appendix-A.2.1) ·
 [Auth vector](https://www.rfc-editor.org/rfc/rfc9180.html#appendix-A.2.3)
 
-This checks decryption against externally published bytes on macOS.
-Android interoperability and Sotto-specific envelope vectors remain open.
+The Android probe reads the same public fixture through the platform HPKE
+API. On an API 37 emulator, AndroidOpenSSL opened the Base ciphertext and
+rejected changed context info. The same provider reported Auth mode
+unsupported when initialising the Auth recipient. That limits the native
+API as an option for a cross-platform Auth suite. The probe's API 37
+requirement also exceeds the app's API 26 minimum.
+[Android HPKE API](https://developer.android.com/reference/android/crypto/hpke/Hpke) ·
+[Android provider modes](https://developer.android.com/reference/android/crypto/hpke/HpkeSpi)
+
+```sh
+ANDROID_HOME=/path/to/android/sdk ./scripts/check-recovery-android.sh <adb-serial>
+```
+
+The Android probe uses the API 37 SDK, Build Tools 37.0.0 and Java 17 or
+later. It runs from the emulator shell with public fixtures. Support for
+older Android releases, physical devices and Sotto-specific envelope
+vectors remains open.
+[Shared fixture](../../scripts/fixtures/hpke-x25519-chacha20.json)
 
 ## Questions for independent review
 
