@@ -324,6 +324,33 @@ mod tests {
     }
 
     #[test]
+    fn rolls_over_at_a_sixty_second_period() {
+        // A 60-second-period authenticator must keep the same code at seconds 30
+        // and 59, then switch at second 60. The existing boundary test only
+        // exercises the default 30-second period, so an implementation that
+        // always divided by 30 would still pass. These exact codes were verified
+        // independently with Python's standard-library HMAC using the RFC 6238
+        // SHA-1 seed `12345678901234567890`, eight digits, 60-second period.
+        let secret = base32(b"12345678901234567890");
+        let params = TotpParameters {
+            period_seconds: 60,
+            ..parameters(TotpAlgorithm::Sha1, 8)
+        };
+        assert_eq!(
+            generate_totp_code(secret.clone(), 30, params),
+            Ok("84755224".to_owned())
+        );
+        assert_eq!(
+            generate_totp_code(secret.clone(), 59, params),
+            Ok("84755224".to_owned())
+        );
+        assert_eq!(
+            generate_totp_code(secret, 60, params),
+            Ok("94287082".to_owned())
+        );
+    }
+
+    #[test]
     fn rejects_invalid_parameters_and_secret_encodings_without_echoing_seed() {
         let params = parameters(TotpAlgorithm::Sha1, 8);
         assert_eq!(
