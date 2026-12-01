@@ -22,7 +22,8 @@ zeroize = "1"
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
 bip39 = { version = "3.0.0", default-features = false, features = ["zeroize"] }
 getrandom = "0.4"
-hpke = { version = "0.15.2", default-features = false, features = ["alloc", "chacha", "x25519"] }
+hkdf = "0.13"
+hpke = { version = "0.15.2", default-features = false, features = ["alloc", "chacha", "getrandom", "x25519"] }
 rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

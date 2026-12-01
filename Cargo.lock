@@ -125,6 +125,7 @@ dependencies = [
  "bip39",
  "data-encoding",
  "getrandom",
+ "hkdf",
  "hmac",
  "hpke",
  "rusqlite",
@@ -481,6 +482,7 @@ dependencies = [
  "cfg-if",
  "libc",
  "r-efi",
+ "rand_core",
 ]
 
 [[package]]
@@ -558,6 +560,7 @@ dependencies = [
  "aead",
  "chacha20poly1305",
  "curve25519-dalek",
+ "getrandom",
  "hkdf",
  "hybrid-array",
  "rand_core",
