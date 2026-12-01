@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		07925332C17F7A175E0F9E8D /* LocalVaultDirectoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F87972DE07373444128E08B /* LocalVaultDirectoryTests.swift */; };
 		1810A5B68C4B6B0DBA0ED491 /* ProtectedKeyExperiment.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9FD8B68AF86A74F57B5C43B /* ProtectedKeyExperiment.swift */; };
+		1BB4A645FC7E1E58B0D4E5CE /* RecoveryRecipientKeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45F05E47D70F045E398F3D29 /* RecoveryRecipientKeychainTests.swift */; };
 		1EF9A028B3F5A99970E50B5A /* LocalVaultDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BD84DC65E42A2A16D3AD761 /* LocalVaultDirectory.swift */; };
 		42B1C26369302BE668132A02 /* DocumentSaveExperiment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A757B042BB16CB9661725A6 /* DocumentSaveExperiment.swift */; };
 		44290151D4B7CA946748C479 /* LocalVaultDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BD84DC65E42A2A16D3AD761 /* LocalVaultDirectory.swift */; };
@@ -41,6 +42,7 @@
 		3898E127007E3C5D9C5C56FD /* VaultKeyExperiment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultKeyExperiment.swift; sourceTree = "<group>"; };
 		3A757B042BB16CB9661725A6 /* DocumentSaveExperiment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentSaveExperiment.swift; sourceTree = "<group>"; };
 		41A217F0C9C43CD2599738A0 /* authenticator_bridgeFFI.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = authenticator_bridgeFFI.h; sourceTree = "<group>"; };
+		45F05E47D70F045E398F3D29 /* RecoveryRecipientKeychainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryRecipientKeychainTests.swift; sourceTree = "<group>"; };
 		4BD84DC65E42A2A16D3AD761 /* LocalVaultDirectory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalVaultDirectory.swift; sourceTree = "<group>"; };
 		58D7B002A4E753D62F8505E3 /* RecoveryPhrasePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryPhrasePreview.swift; sourceTree = "<group>"; };
 		706CDBDD56D1ECB5D2B048A4 /* authenticator_bridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = authenticator_bridge.swift; sourceTree = "<group>"; };
@@ -98,6 +100,7 @@
 		9391BCC5CCD24685F98A573D /* KeychainTests */ = {
 			isa = PBXGroup;
 			children = (
+				45F05E47D70F045E398F3D29 /* RecoveryRecipientKeychainTests.swift */,
 				00535EAF1B1736C67F41D49E /* VaultKeyExperimentTests.swift */,
 			);
 			path = KeychainTests;
@@ -232,6 +235,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1BB4A645FC7E1E58B0D4E5CE /* RecoveryRecipientKeychainTests.swift in Sources */,
 				C132186C28C237BA57657252 /* VaultKeyExperimentTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
