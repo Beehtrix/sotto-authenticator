@@ -352,6 +352,33 @@ separate evidence.
 cargo test --locked -p authenticator-bridge interrupted_recipient_rotation_preserves_the_old_generation_until_commit
 ```
 
+### iOS Keychain recipient probe
+
+An iOS simulator test stores a synthetic X25519 public key and its
+generation as the value of one Keychain item. It checks that the item uses
+the device-only, when-unlocked accessibility class and is excluded from
+Keychain sync. Apple specifies that this accessibility class prevents
+migration to another device. [Keychain item accessibility](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly)
+
+A fresh lookup supplies the public key for a synthetic HPKE export.
+Updating the item replaces the key and generation together. A second
+lookup seals to the new recipient and rejects a request for the old
+generation. The first export still opens with the original private key.
+The test ran on an iOS 26.4.1 simulator.
+[Keychain recipient test](../../apps/ios/KeychainTests/RecoveryRecipientKeychainTests.swift)
+
+The probe uses a test-only record. Physical lock and migration behaviour,
+interrupted writes, concurrent rotation, app restart and integration with
+the active vault still need separate evidence.
+
+```sh
+./scripts/build-rust-ios.sh
+xcodebuild -project apps/ios/AuthenticatorSpike.xcodeproj \
+  -scheme AuthenticatorSpike \
+  -destination 'platform=iOS Simulator,id=<simulator-udid>' \
+  -only-testing:VaultKeyTests/RecoveryRecipientKeychainTests test
+```
+
 ## Questions for independent review
 
 1. Do the authenticated fields bind the complete wrapping record to the
