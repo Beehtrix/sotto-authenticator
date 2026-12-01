@@ -407,8 +407,8 @@ cd apps/android
   -Pandroid.testInstrumentationRunnerArguments.class=dev.getsotto.authenticator.RecoveryRecipientKeystoreTest
 ```
 
-The storage test passed on the API 34 arm64 emulator. Emulator startup
-failures blocked the API 37 HPKE round trip.
+The storage test passed on the API 34 arm64 emulator. Both tests passed
+on the API 37 arm64 emulator after a cold boot with 4 GB of RAM.
 
 App restart, concurrent or interrupted writes, physical device lock and
 transfer, and integration with the active vault still need separate
