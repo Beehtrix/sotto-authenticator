@@ -45,7 +45,7 @@ enum FixtureError {
     InvalidCounter,
 }
 
-fn open_database(path: &Path) -> rusqlite::Result<Connection> {
+pub(super) fn open_database(path: &Path) -> rusqlite::Result<Connection> {
     let db = Connection::open(path)?;
     db.busy_timeout(Duration::from_secs(10))?;
     db.pragma_update(None, "synchronous", "EXTRA")?;

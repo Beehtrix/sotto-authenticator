@@ -14,6 +14,8 @@ use super::recovery_phrase::RecoveryPhrase;
 use super::tests::{node_entropy, synthetic_recovery_phrase};
 use super::{cipher, SecretKey, KEY_BYTES, NONCE_BYTES};
 
+mod durability;
+
 const RECIPIENT_CONTEXT: &[u8] =
     b"org.getsotto.sotto-authenticator/recovery-recipient-probe/x25519";
 const EXPORT_INFO: &[u8] = b"sotto synthetic recovery export";
