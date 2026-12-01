@@ -379,6 +379,41 @@ xcodebuild -project apps/ios/AuthenticatorSpike.xcodeproj \
   -only-testing:VaultKeyTests/RecoveryRecipientKeychainTests test
 ```
 
+### Android Keystore recipient probe
+
+The Android instrumentation fixture stores the public key and recovery
+generation as one AES-GCM record. The app-private file uses
+`noBackupFilesDir` and `AtomicFile`. A disposable Android Keystore key
+protects the record and binds it to the fixture's alias. Each new lookup
+loads the key and authenticates the file before checking the expected
+generation. [Android Keystore](https://developer.android.com/privacy-and-security/keystore) ·
+[AtomicFile](https://developer.android.com/reference/android/util/AtomicFile) ·
+[No-backup storage](https://developer.android.com/reference/android/content/Context#getNoBackupFilesDir())
+
+The storage test checks the public-key bytes before and after rotation
+and requires a stale generation to be rejected. A separate API 37 check
+reads the stored X25519 public keys and uses them for Base-mode HPKE
+exports. It checks that each export opens with its own recipient key and
+that the original key fails to open the rotated export. The fixture and
+runner are in the instrumentation APK. [Android recipient tests](../../apps/android/app/src/androidTest/java/dev/getsotto/authenticator/RecoveryRecipientKeystoreTest.kt)
+
+From a checkout with one Android emulator connected, run the storage
+test and, on API 37 or later, the HPKE round trip.
+
+```sh
+./scripts/build-rust-android.sh
+cd apps/android
+./gradlew :app:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=dev.getsotto.authenticator.RecoveryRecipientKeystoreTest
+```
+
+The storage test passed on the API 34 arm64 emulator. Both tests passed
+on the API 37 arm64 emulator after a cold boot with 4 GB of RAM.
+
+App restart, concurrent or interrupted writes, physical device lock and
+transfer, and integration with the active vault still need separate
+evidence.
+
 ## Questions for independent review
 
 1. Do the authenticated fields bind the complete wrapping record to the
