@@ -52,6 +52,9 @@ exclusion and reads it back before reporting success. The setting advises iOS
 which data it can omit. A physical backup and restore still needs verification.
 [Apple’s backup guidance](https://developer.apple.com/documentation/foundation/optimizing-your-app-s-data-for-icloud-backup)
 
+Run `./scripts/check-bindings-custom-target.sh` to smoke-test the Swift bridge
+with a fresh Cargo target directory outside the checkout.
+
 Generated bindings are committed for review and reproducible native builds. Regenerate them only through the script. Native libraries and build outputs are generated locally and are not committed.
 
 The Verify workflow runs the Rust suite, formatting and lint checks, and the
