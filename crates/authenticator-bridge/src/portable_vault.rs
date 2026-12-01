@@ -234,5 +234,6 @@ fn hmac_sha256(key: &[u8], chunks: &[&[u8]]) -> SecretKey {
 mod durability;
 mod payload;
 mod recovery_phrase;
+mod recovery_recipient;
 mod restore;
 mod tests;
