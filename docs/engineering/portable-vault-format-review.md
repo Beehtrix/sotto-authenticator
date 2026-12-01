@@ -313,16 +313,19 @@ cargo test --locked -p authenticator-bridge derives_the_same_recipient_from_reen
 ### Local recipient record integrity
 
 A synthetic local record encrypts the recipient public key with a fixture
-storage key. The record purpose and expected vault identifier are AES-GCM
-associated data. Export opens the record with the vault identifier supplied
-by its authenticated local state, then uses the returned public key for
-HPKE sealing. A changed record, a different vault identifier or a different
+storage key. The record purpose, vault identifier and recovery generation
+are AES-GCM associated data. Export uses the expected vault identifier
+and generation to open the record before it can seal with the public key.
+Changed ciphertext, a different vault, a stale generation or a different
 storage key fails to yield a recipient. [AEAD associated data](https://www.rfc-editor.org/rfc/rfc5116.html#section-2.1)
 
-The probe uses an in-memory record. The production vault still needs a
-decision on native key storage and how a recipient update commits with
-vault state. A previously valid record for the same vault remains
-authentic, so preventing rollback still needs separate evidence.
+In the in-memory rotation test, the next export uses the new generation.
+Existing exports continue to open with the words used when they were
+sealed. The generation counts changes to the recovery recipient. It is
+separate from the export counter. The expected generation comes from
+outside the record. Replaying both the active state and its matching
+recipient record is still possible in this model. Native key storage,
+atomic rotation and full-state rollback detection remain open.
 [Synthetic recipient probe](../../crates/authenticator-bridge/src/portable_vault/recovery_recipient.rs)
 
 ```sh
