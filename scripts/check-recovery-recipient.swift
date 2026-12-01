@@ -145,13 +145,15 @@ private func openSigned(
     _ fixture: SealedFixture,
     signature: Data,
     with recoveryKey: Curve25519.KeyAgreement.PrivateKey,
-    trustedSender: Curve25519.Signing.PublicKey
+    trustedSender: Curve25519.Signing.PublicKey,
+    framing inputFraming: Data = framing,
+    info: Data = probeInfo
 ) throws -> Data {
     guard fixture.encapsulatedKey.count == 32,
           trustedSender.isValidSignature(signature, for: signatureInput(for: fixture)) else {
         throw ProbeError.invalidSenderSignature
     }
-    return try open(fixture, with: recoveryKey, framing: framing)
+    return try open(fixture, with: recoveryKey, framing: inputFraming, info: info)
 }
 
 private func checkDetachedSenderSignature(recoveryKey: Curve25519.KeyAgreement.PrivateKey) throws {
@@ -220,11 +222,18 @@ private struct PublishedVectors: Decodable {
     let auth: Vector
 }
 
+private struct SenderSignatureVector: Decodable {
+    let publicKey: String
+    let signature: String
+}
+
 private func checkPublishedVectors() throws {
     // Public RFC 9180 Appendix A.2 vectors, using the first message of each mode.
-    let fixtureURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        .appendingPathComponent("fixtures/hpke-x25519-chacha20.json")
+    let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("fixtures")
+    let fixtureURL = fixtures.appendingPathComponent("hpke-x25519-chacha20.json")
     let vectors = try JSONDecoder().decode(PublishedVectors.self, from: Data(contentsOf: fixtureURL))
+    let signatureURL = fixtures.appendingPathComponent("hpke-base-sender-signature.json")
+    let baseSignature = try JSONDecoder().decode(SenderSignatureVector.self, from: Data(contentsOf: signatureURL))
     let info = hexBytes(vectors.info)
     let framing = hexBytes(vectors.aad)
     let expected = hexBytes(vectors.pt)
@@ -232,9 +241,17 @@ private func checkPublishedVectors() throws {
         rawRepresentation: hexBytes(vectors.base.skRm)
     )
     let base = vectors.base.fixture
-    let basePlaintext = try open(base, with: baseRecipient, framing: framing, info: info)
+    let signingKey = try Curve25519.Signing.PublicKey(rawRepresentation: hexBytes(baseSignature.publicKey))
+    let basePlaintext = try openSigned(
+        base,
+        signature: hexBytes(baseSignature.signature),
+        with: baseRecipient,
+        trustedSender: signingKey,
+        framing: framing,
+        info: info
+    )
     precondition(basePlaintext == expected)
-    print("Matched the published RFC 9180 Base vector.")
+    print("Verified the detached signature and matched the published RFC 9180 Base vector.")
 
     try expectAuthenticationFailure("the published Base vector with changed info") {
         try open(base, with: baseRecipient, framing: framing, info: probeInfo)
