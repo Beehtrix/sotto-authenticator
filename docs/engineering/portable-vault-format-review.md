@@ -241,6 +241,25 @@ key for its sender-authentication guarantee.
 [RFC 9180, Auth mode](https://www.rfc-editor.org/rfc/rfc9180.html#section-5.1.3) ·
 [Recipient key compromise](https://www.rfc-editor.org/rfc/rfc9180.html#section-9.1.1)
 
+### Detached sender signature probe
+
+The macOS script also tests Base mode with a separate Ed25519 signing
+key. The signature covers a fixed test context followed by the 32-byte
+X25519 encapsulation and the complete ciphertext. The context identifies
+the test suite and purpose. Restore receives the verification key
+independently of the fixture and checks the signature before attempting
+decryption. [RFC 9180, section 9.1.1](https://www.rfc-editor.org/rfc/rfc9180.html#section-9.1.1) ·
+[RFC 8032, Ed25519](https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1)
+
+A fixture signed by the expected sender opens. A different signing key,
+a substituted encapsulation and a substituted ciphertext each produce a
+signature error before decryption.
+[Probe source](../../scripts/check-recovery-recipient.swift)
+
+This test uses ephemeral keys and synthetic data. Provisioning a trusted
+key on a fresh installation, rotating or revoking that key, and selecting
+a portable format remain open.
+
 ### Published vector check
 
 The script opens the sequence-zero Base and Auth ciphertexts in RFC 9180
