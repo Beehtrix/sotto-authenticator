@@ -265,10 +265,28 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/check-recovery-android.sh <adb-seria
 ```
 
 The Android probe uses the API 37 SDK, Build Tools 37.0.0 and Java 17 or
-later. It runs from the emulator shell with public fixtures. Support for
-older Android releases, physical devices and Sotto-specific envelope
-vectors remains open.
+later. It runs from the emulator shell with public fixtures.
 [Shared fixture](../../scripts/fixtures/hpke-x25519-chacha20.json)
+
+### Shared Rust reader
+
+The test-only Rust reader opens the same Base and Auth ciphertexts with
+`hpke` 0.15.2. It rejects changed context info, a different sender key
+and opening the Auth fixture in Base mode. The test binary also runs on
+an API 34 arm64 emulator, where the probe's API 37 platform interface is
+unavailable. The mobile release check excludes the HPKE crate.
+[Rust library](https://docs.rs/hpke/0.15.2/hpke/)
+
+```sh
+cargo test --locked -p authenticator-bridge --test recovery_hpke
+cargo ndk -t arm64-v8a -P 26 test --locked -p authenticator-bridge --test recovery_hpke --no-run
+```
+
+For the Android run, push the executable reported by Cargo to a writable
+directory under `/data/local/tmp` and run it with `adb shell`. The test
+embeds the shared public fixture. API 26 runtime behaviour, physical
+devices, sender key provisioning and Sotto-specific envelope vectors
+remain open.
 
 ## Questions for independent review
 
