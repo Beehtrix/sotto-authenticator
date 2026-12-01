@@ -301,13 +301,32 @@ The probe drops the first private key before sealing to the public key.
 Restore revalidates the words and reconstructs the private key to open
 the synthetic payload. A different valid phrase fails to open it. This
 check passed on macOS and an API 34 arm64 emulator. The derivation
-context and suite remain candidates. Public-key storage integrity,
-sender trust and a versioned recovery envelope remain open.
+context and suite remain candidates. Sender trust and a versioned
+recovery envelope remain open.
 [RFC 9180 key derivation](https://www.rfc-editor.org/rfc/rfc9180.html#section-7.1.3) ·
 [Synthetic recipient probe](../../crates/authenticator-bridge/src/portable_vault/recovery_recipient.rs)
 
 ```sh
 cargo test --locked -p authenticator-bridge derives_the_same_recipient_from_reentered_word_indices
+```
+
+### Local recipient record integrity
+
+A synthetic local record encrypts the recipient public key with a fixture
+storage key. The record purpose and expected vault identifier are AES-GCM
+associated data. Export opens the record with the vault identifier supplied
+by its authenticated local state, then uses the returned public key for
+HPKE sealing. A changed record, a different vault identifier or a different
+storage key fails to yield a recipient. [AEAD associated data](https://www.rfc-editor.org/rfc/rfc5116.html#section-2.1)
+
+The probe uses an in-memory record. The production vault still needs a
+decision on native key storage and how a recipient update commits with
+vault state. A previously valid record for the same vault remains
+authentic, so preventing rollback still needs separate evidence.
+[Synthetic recipient probe](../../crates/authenticator-bridge/src/portable_vault/recovery_recipient.rs)
+
+```sh
+cargo test --locked -p authenticator-bridge portable_vault::recovery_recipient
 ```
 
 ## Questions for independent review
