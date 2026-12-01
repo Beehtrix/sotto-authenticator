@@ -13,6 +13,7 @@ private struct SealedFixture {
 
 private enum ProbeError: Error {
     case unexpectedPlaintext(String)
+    case invalidSenderSignature
 }
 
 private func seal(
@@ -106,6 +107,7 @@ private func runProbe() throws {
     print("Opened a second sender's fixture with the same recovery key.")
 
     try checkSenderTrust(recoveryKey: recoveryKey)
+    try checkDetachedSenderSignature(recoveryKey: recoveryKey)
 }
 
 private func checkSenderTrust(recoveryKey: Curve25519.KeyAgreement.PrivateKey) throws {
@@ -132,6 +134,56 @@ private func checkSenderTrust(recoveryKey: Curve25519.KeyAgreement.PrivateKey) t
     let openedWithClaim = try open(otherSealed, with: recoveryKey, framing: framing, authenticatedBy: claimedSender)
     precondition(openedWithClaim == payload)
     print("Opened the other fixture when its claimed sender key was trusted.")
+}
+
+private func signatureInput(for fixture: SealedFixture) -> Data {
+    // The test context fixes Base mode and the suite. X25519 uses a 32-byte encapsulation.
+    Data("sotto synthetic HPKE Base signature v1".utf8) + fixture.encapsulatedKey + fixture.ciphertext
+}
+
+private func openSigned(
+    _ fixture: SealedFixture,
+    signature: Data,
+    with recoveryKey: Curve25519.KeyAgreement.PrivateKey,
+    trustedSender: Curve25519.Signing.PublicKey
+) throws -> Data {
+    guard fixture.encapsulatedKey.count == 32,
+          trustedSender.isValidSignature(signature, for: signatureInput(for: fixture)) else {
+        throw ProbeError.invalidSenderSignature
+    }
+    return try open(fixture, with: recoveryKey, framing: framing)
+}
+
+private func checkDetachedSenderSignature(recoveryKey: Curve25519.KeyAgreement.PrivateKey) throws {
+    let sender = Curve25519.Signing.PrivateKey()
+    let trustedSender = sender.publicKey
+    let otherSender = Curve25519.Signing.PrivateKey()
+    let payload = Data("synthetic signed recovery payload".utf8)
+
+    let sealed = try seal(payload, to: recoveryKey.publicKey)
+    let signature = try sender.signature(for: signatureInput(for: sealed))
+    let reopened = try openSigned(sealed, signature: signature, with: recoveryKey, trustedSender: trustedSender)
+    precondition(reopened == payload)
+    print("Opened a signed Base fixture with the trusted signing key.")
+
+    let otherSealed = try seal(payload, to: recoveryKey.publicKey)
+    let otherSignature = try otherSender.signature(for: signatureInput(for: otherSealed))
+    let changedEncapsulation = SealedFixture(encapsulatedKey: otherSealed.encapsulatedKey, ciphertext: sealed.ciphertext)
+    let changedCiphertext = SealedFixture(encapsulatedKey: sealed.encapsulatedKey, ciphertext: otherSealed.ciphertext)
+    let rejected = [
+        ("a different signing key", otherSealed, otherSignature),
+        ("a substituted encapsulation", changedEncapsulation, signature),
+        ("a substituted signed ciphertext", changedCiphertext, signature),
+    ]
+    for (scenario, fixture, signature) in rejected {
+        do {
+            _ = try openSigned(fixture, signature: signature, with: recoveryKey, trustedSender: trustedSender)
+        } catch ProbeError.invalidSenderSignature {
+            print("Rejected \(scenario) before decryption.")
+            continue
+        }
+        throw ProbeError.unexpectedPlaintext(scenario)
+    }
 }
 
 private func hexBytes(_ hex: String) -> Data {
