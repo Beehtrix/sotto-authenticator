@@ -323,6 +323,33 @@ including recovery after losing the original device. Backup freshness and
 acceptance after key compromise remain policy decisions.
 [Rust probe](../../crates/authenticator-bridge/tests/recovery_hpke.rs)
 
+### Sender authorisation from recovery words
+
+This probe tests whether the recovery words can establish sender trust
+when the original device is unavailable. At enrolment, an Ed25519
+authority derived from the words signs the device's public signing key.
+The device can retain that authorisation and sign exports with its own
+key. A fresh reader derives the authority from the words, checks the
+authorisation for the presented sender key and then checks the backup's
+signature before decryption. The test uses a dedicated HKDF context for
+the authority and the published HPKE recipient fixture for decryption.
+[RFC 5869, section 3.2](https://www.rfc-editor.org/rfc/rfc5869.html#section-3.2)
+
+Node independently reproduced the authority public key and enrolment
+signature from the BIP-39 zero-entropy vector. Rust opened the authorised
+fixture and rejected different recovery words, a substituted sender key
+and a changed backup signature. All eight recovery tests passed on the
+host and the Android API 26 arm64 emulator. Bypassing authorisation made
+the wrong-words case open on the host. Restoring the check made it fail
+before decryption as expected.
+
+The probe uses a reusable authorisation, so a valid proof can accompany
+multiple backups from the same sender. A fresh offline reader would need
+additional trusted information to determine whether that sender has been
+revoked or whether a backup is current. Native protection of the device
+signing key, enrolment and rotation policy, and format approval remain open.
+[Rust probe](../../crates/authenticator-bridge/tests/recovery_hpke.rs)
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
