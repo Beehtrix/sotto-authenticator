@@ -260,6 +260,27 @@ This test uses ephemeral keys and synthetic data. Provisioning a trusted
 key on a fresh installation, rotating or revoking that key, and selecting
 a portable format remain open.
 
+### Shared sender signature vector
+
+The fixed signature uses the public Ed25519 test key from RFC 8032
+TEST 1 and the encapsulation and ciphertext from the existing RFC 9180
+Base vector. It uses the same fixed context as the generated-key probe.
+The companion fixture holds the public key and signature. [RFC 8032,
+section 7.1](https://www.rfc-editor.org/rfc/rfc8032.html#section-7.1) ·
+[RFC 9180, Appendix A.2.1](https://www.rfc-editor.org/rfc/rfc9180.html#appendix-A.2.1) ·
+[Signature fixture](../../scripts/fixtures/hpke-base-sender-signature.json)
+
+CryptoKit verifies the signature before opening the Base ciphertext and
+matching the RFC plaintext. Node uses the same fixture and independently
+checks the signature, including rejection when either signed field is
+replaced with its Auth-vector counterpart. The host workflow runs the
+Node check. [Node check](../../scripts/check-recovery-sender-signature.mjs)
+
+```sh
+node scripts/check-recovery-sender-signature.mjs
+swift -swift-version 6 -warnings-as-errors scripts/check-recovery-recipient.swift
+```
+
 ### Published vector check
 
 The script opens the sequence-zero Base and Auth ciphertexts in RFC 9180

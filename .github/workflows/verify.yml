@@ -33,6 +33,8 @@ jobs:
         run: cargo test --workspace --locked
       - name: Reproduce the portable vault vectors
         run: node scripts/check-portable-vault-vector.mjs
+      - name: Verify the detached recovery signature vector
+        run: node scripts/check-recovery-sender-signature.mjs
 
   android-unit-tests:
     name: Android JVM unit tests
