@@ -291,12 +291,16 @@ rejects the Base vector when its context info changes.
 [Base vector](https://www.rfc-editor.org/rfc/rfc9180.html#appendix-A.2.1) ·
 [Auth vector](https://www.rfc-editor.org/rfc/rfc9180.html#appendix-A.2.3)
 
-The Android probe reads the same public fixture through the platform HPKE
-API. On an API 37 emulator, AndroidOpenSSL opened the Base ciphertext and
-rejected changed context info. The same provider reported Auth mode
-unsupported when initialising the Auth recipient. That limits the native
-API as an option for a cross-platform Auth suite. The probe's API 37
-requirement also exceeds the app's API 26 minimum.
+On an API 37 arm64 emulator, AndroidOpenSSL verified the shared Ed25519
+signature and rejected each signed field substitution before attempting
+decryption. The probe imports the fixture's raw public key through Java
+Cryptography Architecture using the SubjectPublicKeyInfo encoding.
+[RFC 8410, section 10.1](https://www.rfc-editor.org/rfc/rfc8410.html#section-10.1)
+
+AndroidOpenSSL then opened the Base ciphertext and rejected changed
+HPKE context info. The provider reported Auth mode as unsupported when
+initialising the Auth recipient. The platform HPKE probe requires API 37,
+and the app supports API 26 and later.
 [Android HPKE API](https://developer.android.com/reference/android/crypto/hpke/Hpke) ·
 [Android provider modes](https://developer.android.com/reference/android/crypto/hpke/HpkeSpi)
 
