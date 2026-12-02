@@ -10,10 +10,31 @@ The agreed product direction is mobile first, native on iOS and Android, with a 
 
 ## Local development
 
-The build scripts require macOS with Xcode 26.6 command line tools, Rust 1.99.0, Android SDK platform 37, Android NDK 27.1, `cargo-ndk` 4.1.2, XcodeGen 2.46.0, Java 17 or later, and the Gradle wrapper included here.
+### Host Rust tests
+
+From the repository root, run the shared-core suite with the pinned toolchain in
+[`rust-toolchain.toml`](rust-toolchain.toml) (Rust 1.99.0). rustup installs that
+toolchain automatically when you run Cargo here:
 
 ```sh
 cargo test -p authenticator-bridge
+```
+
+Host prerequisites for this command: rustup and a working C/C++ toolchain for
+native crates (for example MSVC Build Tools on Windows, or a system linker on
+Unix). Xcode, Android SDK/NDK, Java, Gradle, and the mobile build scripts are
+not required for host tests.
+
+For the portable vault counter tests and reviewer path, see issue
+[#28](https://github.com/getsotto/sotto-authenticator/issues/28).
+
+### Native and mobile builds
+
+The build scripts below require macOS with Xcode 26.6 command line tools, Rust
+1.99.0, Android SDK platform 37, Android NDK 27.1, `cargo-ndk` 4.1.2, XcodeGen
+2.46.0, Java 17 or later, and the Gradle wrapper included here.
+
+```sh
 ./scripts/generate-bindings.sh
 ./scripts/smoke-swift-bridge.sh
 ./scripts/build-rust-ios.sh
