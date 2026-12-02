@@ -46,7 +46,14 @@ xcodebuild -project apps/ios/AuthenticatorSpike.xcodeproj \
 ./apps/android/gradlew -p apps/android assembleDebug
 ```
 
-The Android app can be launched on a connected emulator with `adb install -r app/build/outputs/apk/debug/app-debug.apk` followed by `adb shell am start -n dev.getsotto.authenticator/.MainActivity`.
+From the repository root, with a connected emulator or device (`adb devices` shows it as
+`device`), install and launch the debug APK that `assembleDebug` writes under
+`apps/android/`:
+
+```sh
+adb install -r apps/android/app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n dev.getsotto.authenticator/.MainActivity
+```
 
 To try document saving on Android or iOS, tap **Save synthetic test document**
 and choose a destination in the system picker. The app exports a fixed test
