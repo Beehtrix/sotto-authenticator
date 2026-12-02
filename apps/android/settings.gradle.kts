@@ -1,6 +1,11 @@
 pluginManagement {
     repositories {
-        google()
+        google {
+            content {
+                // A failed Google Maven lookup can stop resolution before Maven Central.
+                excludeGroupAndSubgroups("org.jetbrains.kotlin")
+            }
+        }
         mavenCentral()
         gradlePluginPortal()
     }
