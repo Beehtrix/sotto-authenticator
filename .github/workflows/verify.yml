@@ -95,3 +95,5 @@ jobs:
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.1.12297006" ./scripts/build-rust-android.sh
       - name: Check release symbols and dependencies
         run: ./scripts/check-portable-vault-release.sh
+      - name: Swift Recovery Check
+        run: swift -swift-version 6 scripts/check-recovery-recipient.swift
