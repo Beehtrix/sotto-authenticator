@@ -323,20 +323,29 @@ signature check. The mobile release check excludes both crates.
 [Rust library](https://docs.rs/hpke/0.15.2/hpke/)
 [Ed25519 verification](https://docs.rs/ed25519-dalek/3.0.0/ed25519_dalek/struct.VerifyingKey.html#method.verify_strict)
 
-All three tests passed on an API 34 arm64 emulator using the NDK's API 26
-build target. The test binary uses the Rust libraries for signature
-verification and decryption.
+All three tests passed on API 26 and API 34 arm64 emulators using the NDK's
+API 26 build target. The API 26 run used the default Android 8.0.0 system
+image (`system-images;android-26;default;arm64-v8a`). The test binary embeds
+the public fixtures and uses the Rust libraries to verify and decrypt them.
+
+Run the host suite from the repository root.
 
 ```sh
 cargo test --locked -p authenticator-bridge --test recovery_hpke
-cargo ndk -t arm64-v8a -P 26 test --locked -p authenticator-bridge --test recovery_hpke --no-run
 ```
 
-For the Android run, push the executable reported by Cargo to a writable
-directory under `/data/local/tmp` and run it with `adb shell`. The test
-embeds the shared public fixture. API 26 runtime behaviour, physical
-devices, sender key provisioning and Sotto-specific envelope vectors
-remain open.
+For an Android run, use the SDK and NDK from the repository setup and
+replace `emulator-5554` with the arm64 device's serial from `adb devices`.
+Cargo NDK builds, copies and runs the test binary through ADB.
+
+```sh
+ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.1.12297006" \
+  CARGO_NDK_ADB_SERIAL=emulator-5554 \
+  cargo ndk -t arm64-v8a -P 26 test --locked -p authenticator-bridge --test recovery_hpke
+```
+
+Physical devices, other Android ABIs, sender key provisioning and
+Sotto-specific envelope vectors remain open.
 
 ### Recipient derivation from recovery words
 
