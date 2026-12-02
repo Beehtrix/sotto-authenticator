@@ -301,6 +301,28 @@ compromise of a retired signing key still requires a policy for deciding
 which older backups to accept and how to authenticate their recovery
 records. [Rust probe](../../crates/authenticator-bridge/tests/recovery_hpke.rs)
 
+### Archived backup digest probe
+
+The Rust probe tests a recovery record containing a trusted sender URI and
+the SHA-256 digest of one specific backup. CryptoKit sealed a second
+synthetic payload for the same recipient and signed it with the same test key.
+Node verified both signatures and independently computed each digest over
+the complete encapsulation, ciphertext and signature.
+
+The reader compares the digest of the supplied bytes before checking the
+sender URI and signature. Each fixture opens with its own record. Both
+crossed pairings fail at the digest check, even though both backups carry
+valid signatures from the pinned key. Disabling the check made the wrong
+backup open on the Android API 26 arm64 emulator. All seven recovery tests
+passed after the check was restored.
+
+Choosing this approach would mean retaining one independently trusted record
+per backup. The digest can identify the exact saved bytes as long as that
+record remains trustworthy. Delivery and retention still need review,
+including recovery after losing the original device. Backup freshness and
+acceptance after key compromise remain policy decisions.
+[Rust probe](../../crates/authenticator-bridge/tests/recovery_hpke.rs)
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
