@@ -1,14 +1,20 @@
+use bip39::{Language, Mnemonic};
 use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
-use ed25519_dalek::{Signature, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use hkdf::Hkdf;
 use hpke::{
     aead::ChaCha20Poly1305, kdf::HkdfSha256, kem::X25519HkdfSha256, single_shot_open,
     Deserializable, HpkeError, Kem, OpModeR,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 type RecoveryKem = X25519HkdfSha256;
 const BASE_SIGNATURE_CONTEXT: &[u8] = b"sotto synthetic HPKE Base signature v1";
+const RECOVERY_AUTHORITY_CONTEXT: &[u8] =
+    b"org.getsotto.sotto-authenticator/recovery-sender-authority/ed25519";
+const SENDER_AUTHORISATION_CONTEXT: &[u8] = b"sotto synthetic recovery sender authorisation v1";
 const SENDER_THUMBPRINT_URI_PREFIX: &str = "urn:ietf:params:oauth:jwk-thumbprint:sha-256:";
 // Node independently computed this SHA-256 JWK thumbprint for the public signing fixture.
 const TRUSTED_SENDER_URI: &str =
@@ -21,6 +27,7 @@ enum SignedOpenError {
     MissingSenderThumbprint,
     InvalidSenderThumbprintUri,
     SenderThumbprintMismatch,
+    InvalidSenderAuthorisation,
     InvalidSenderSignature,
     Hpke(HpkeError),
 }
@@ -28,6 +35,11 @@ enum SignedOpenError {
 struct ArchivedBackupPin<'a> {
     digest: [u8; 32],
     sender_uri: &'a str,
+}
+
+struct AuthorisedSender {
+    key: VerifyingKey,
+    proof: Signature,
 }
 
 #[derive(Clone, Deserialize)]
@@ -129,6 +141,20 @@ impl Vector {
             aad,
         )
     }
+
+    fn open_base_with_authorised_sender(
+        &self,
+        authority: &VerifyingKey,
+        sender: &AuthorisedSender,
+        signature: &Signature,
+        info: &[u8],
+        aad: &[u8],
+    ) -> Result<Vec<u8>, SignedOpenError> {
+        authority
+            .verify_strict(&sender_authorisation_transcript(&sender.key), &sender.proof)
+            .map_err(|_| SignedOpenError::InvalidSenderAuthorisation)?;
+        self.open_signed_base(&sender.key, signature, info, aad)
+    }
 }
 
 #[derive(Deserialize)]
@@ -186,6 +212,24 @@ fn decode_sender_thumbprint_uri(uri: &str) -> Result<[u8; 32], SignedOpenError> 
 
 fn hex(value: &str) -> Vec<u8> {
     HEXLOWER.decode(value.as_bytes()).expect("RFC fixture hex")
+}
+
+fn synthetic_sender_authority(words: &str) -> SigningKey {
+    let mnemonic = Mnemonic::parse_in_normalized(Language::English, words).unwrap();
+    let (entropy, length) = mnemonic.to_entropy_array();
+    let entropy = Zeroizing::new(entropy);
+    assert_eq!(length, 32, "the probe uses a 24-word BIP-39 fixture");
+
+    // Keep this signing derivation separate from the X25519 recipient derivation.
+    let mut seed = Zeroizing::new([0; 32]);
+    Hkdf::<Sha256>::new(None, &entropy[..length])
+        .expand(RECOVERY_AUTHORITY_CONTEXT, &mut *seed)
+        .unwrap();
+    SigningKey::from_bytes(&seed)
+}
+
+fn sender_authorisation_transcript(sender: &VerifyingKey) -> Vec<u8> {
+    [SENDER_AUTHORISATION_CONTEXT, &sender.to_bytes()].concat()
 }
 
 #[test]
@@ -427,6 +471,70 @@ fn archived_backup_digest_distinguishes_two_backups_from_the_same_signer() {
     assert_eq!(
         open(&archived, &other_pin),
         Err(SignedOpenError::ArchivedBackupDigestMismatch)
+    );
+}
+
+#[test]
+fn fresh_restore_verifies_sender_authorisation_from_recovery_words() {
+    let vectors = published_vectors();
+    let (sender_key, signature) = published_sender_signature();
+    let info = hex(&vectors.info);
+    let aad = hex(&vectors.aad);
+    let words = format!("{}art", "abandon ".repeat(23));
+    let other_words = format!("{}vote", "zoo ".repeat(23));
+
+    // Enrolment retains the proof. Only the public authority is needed to verify it.
+    let sender = AuthorisedSender {
+        key: sender_key,
+        proof: synthetic_sender_authority(&words)
+            .sign(&sender_authorisation_transcript(&sender_key)),
+    };
+    let authority = synthetic_sender_authority(&words).verifying_key();
+    // Node independently produced both values from the public zero-entropy fixture.
+    assert_eq!(
+        HEXLOWER.encode(authority.as_bytes()),
+        "b792cda3cc357e0cf2d1e1b390256acda9ebed7fc7a40379a41c99d8dad45464"
+    );
+    assert_eq!(
+        HEXLOWER.encode(&sender.proof.to_bytes()),
+        concat!(
+            "7738b010faecf8c913f421cfdd137fb12f7500d008187c2644010c9e8a312b294",
+            "b7ca34e03038b00412fff70e5dba71727b5a9b8b93b223264afa5eb72a1210f",
+        )
+    );
+
+    let open = |authority, sender, signature| {
+        vectors
+            .base
+            .open_base_with_authorised_sender(authority, sender, signature, &info, &aad)
+    };
+    assert_eq!(
+        open(&authority, &sender, &signature).unwrap(),
+        hex(&vectors.pt)
+    );
+    let other_authority = synthetic_sender_authority(&other_words).verifying_key();
+    assert_eq!(
+        open(&other_authority, &sender, &signature),
+        Err(SignedOpenError::InvalidSenderAuthorisation)
+    );
+    let substituted = AuthorisedSender {
+        key: other_authority,
+        proof: sender.proof,
+    };
+    assert_eq!(
+        open(&authority, &substituted, &signature),
+        Err(SignedOpenError::InvalidSenderAuthorisation)
+    );
+
+    let mut changed_signature = signature.to_bytes();
+    changed_signature[0] ^= 1;
+    assert_eq!(
+        open(
+            &authority,
+            &sender,
+            &Signature::from_bytes(&changed_signature)
+        ),
+        Err(SignedOpenError::InvalidSenderSignature)
     );
 }
 
