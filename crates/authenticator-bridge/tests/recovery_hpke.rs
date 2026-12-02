@@ -281,6 +281,59 @@ fn fresh_restore_rejects_malformed_sender_thumbprint_uris() {
 }
 
 #[test]
+fn fresh_restore_keeps_archived_sender_pins_bound_to_their_signers() {
+    let vectors = published_vectors();
+    let (original_signer, original_signature) = published_sender_signature();
+    let info = hex(&vectors.info);
+    let aad = hex(&vectors.aad);
+    let plaintext = hex(&vectors.pt);
+
+    // Node signed the same Base fixture using the public RFC 8032 TEST 2 key
+    // material and computed its thumbprint independently of the Rust reader.
+    let rotated_signer = VerifyingKey::from_bytes(
+        &hex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")
+            .try_into()
+            .unwrap(),
+    )
+    .unwrap();
+    let rotated_signature = Signature::from_slice(&hex(concat!(
+        "ff6120f2aff039b8cbdaf57f0f25d218616a07d64d963fc590133536670232763c",
+        "76a9592fa3688c4ec457ee209e07a1913690cc393e41363e7a4875834cda05",
+    )))
+    .unwrap();
+    let rotated_uri = concat!(
+        "urn:ietf:params:oauth:jwk-thumbprint:sha-256:",
+        "FtIu-VbGrfe_KB6CH7GNwODB72MNxj_ml11dEvO-7kk",
+    );
+
+    for (signer, signature, matching_uri, other_uri) in [
+        (
+            &rotated_signer,
+            &rotated_signature,
+            rotated_uri,
+            TRUSTED_SENDER_URI,
+        ),
+        (
+            &original_signer,
+            &original_signature,
+            TRUSTED_SENDER_URI,
+            rotated_uri,
+        ),
+    ] {
+        let open = |uri| {
+            vectors
+                .base
+                .open_base_with_sender_thumbprint(Some(uri), signer, signature, &info, &aad)
+        };
+        assert_eq!(open(matching_uri).unwrap(), plaintext);
+        assert_eq!(
+            open(other_uri),
+            Err(SignedOpenError::SenderThumbprintMismatch)
+        );
+    }
+}
+
+#[test]
 fn opens_the_published_auth_vector_only_with_the_expected_sender() {
     let vectors = published_vectors();
     let info = hex(&vectors.info);
