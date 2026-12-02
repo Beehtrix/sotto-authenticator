@@ -55,7 +55,7 @@ jobs:
             "build-tools;37.0.0"
       - name: Run Android JVM unit tests
         working-directory: apps/android
-        run: ./gradlew -p . :app:testDebugUnitTest
+        run: ./gradlew -p . :app:testDebugUnitTest --info --stacktrace
 
   mobile-boundary:
     name: Mobile release boundary
