@@ -280,6 +280,27 @@ the host and an API 26 arm64 emulator. Authenticated delivery of the URI
 to the new installation and the sender key lifecycle remain open.
 [Rust probe](../../crates/authenticator-bridge/tests/recovery_hpke.rs)
 
+### Sender key rotation probe
+
+The Rust probe checks both the original and rotated sender against their
+respective thumbprint URIs. Node signed the same Base fixture using the
+public RFC 8032 TEST 2 key material and computed the second URI
+independently. Reusing the ciphertext isolates the signer comparison.
+The reader opens both signed fixtures with their matching URIs and rejects
+both crossed pairings. [RFC 8032,
+section 7.1](https://www.rfc-editor.org/rfc/rfc8032.html#section-7.1)
+
+The test passed on the host and the Android API 26 arm64 emulator.
+Disabling the thumbprint comparison let the rotated signer open with the
+original URI in the host test. Restoring the comparison made the test
+pass again.
+
+A recovery process that uses archived URIs would need to retain the trusted
+URI that matches each backup. A thumbprint identifies the signer. Handling
+compromise of a retired signing key still requires a policy for deciding
+which older backups to accept and how to authenticate their recovery
+records. [Rust probe](../../crates/authenticator-bridge/tests/recovery_hpke.rs)
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
