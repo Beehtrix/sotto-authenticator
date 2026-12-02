@@ -24,7 +24,7 @@ check_target() {
   dependencies="$(cargo tree --locked -p authenticator-bridge --target "$target" \
     --edges normal --prefix depth --format ' {p} [{f}]')"
   # UniFFI already brings in tempfile and getrandom. The bridge uses them directly in tests only.
-  if grep -E '^([0-9]+ (aes-gcm|bip39|ghash|hpke|libsqlite3-sys|polyval|rusqlite)|1 (getrandom|hkdf|tempfile)) ' <<< "$dependencies"; then
+  if grep -E '^([0-9]+ (aes-gcm|bip39|ed25519-dalek|ghash|hpke|libsqlite3-sys|polyval|rusqlite)|1 (getrandom|hkdf|tempfile)) ' <<< "$dependencies"; then
     echo "Vault or snapshot fixture dependency in $target" >&2
     return 1
   fi
