@@ -8,6 +8,24 @@ This repository is at the native platform and shared-core proof stage. The Andro
 
 The agreed product direction is mobile first, native on iOS and Android, with a shared Rust domain core. The current spike exists to validate that platform boundary before account, cryptography, storage, and user experience decisions are implemented. See [architecture decisions](docs/decisions/0001-native-clients-and-shared-rust-core.md), the [Step 1 threat model and architecture gate](docs/engineering/step-1-threat-model-and-architecture-gate.md), the [native vault-key protection findings](docs/engineering/native-vault-key-protection.md), the [local vault key hierarchy decision](docs/decisions/0003-local-vault-key-hierarchy.md), and the [proposed portable recovery journey](docs/decisions/0004-recovery-factor-and-portable-vault-journey.md).
 
+Reviewers of the portable encrypted vault export should start with
+[ADR 0005](docs/decisions/0005-portable-encrypted-vault-export.md). That ADR
+describes a candidate export format exercised with synthetic data in Rust tests.
+Counter reservation is independent of completion order: if two snapshots reserve
+counters 11 and 12, snapshot 11 can finish sealing later, and previewing it on a
+device that has already recorded 12 still triggers the older-or-equal warning
+([#26](https://github.com/getsotto/sotto-authenticator/pull/26)). SQLite
+interruption coverage from
+[#27](https://github.com/getsotto/sotto-authenticator/pull/27) lives with the
+other portable-vault tests. From the repository root:
+
+```sh
+cargo test -p authenticator-bridge --locked portable_vault
+```
+
+Production use still needs ADR 0005’s
+[review and interoperability gates](docs/decisions/0005-portable-encrypted-vault-export.md#decisions-requested).
+
 ## Local development
 
 ### Host Rust tests
