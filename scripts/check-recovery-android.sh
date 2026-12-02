@@ -45,5 +45,6 @@ fi
 
 "$adb" -s "$serial" push "$build_dir/probe.jar" "$remote_dir/probe.jar"
 "$adb" -s "$serial" push "$script_dir/fixtures/hpke-x25519-chacha20.json" "$remote_dir/vectors.json"
+"$adb" -s "$serial" push "$script_dir/fixtures/hpke-base-sender-signature.json" "$remote_dir/signature.json"
 "$adb" -s "$serial" shell chmod 444 "$remote_dir/probe.jar"
-"$adb" -s "$serial" shell "CLASSPATH='$remote_dir/probe.jar' app_process /system/bin RecoveryHpkeProbe '$remote_dir/vectors.json'"
+"$adb" -s "$serial" shell "CLASSPATH='$remote_dir/probe.jar' app_process /system/bin RecoveryHpkeProbe '$remote_dir/vectors.json' '$remote_dir/signature.json'"
