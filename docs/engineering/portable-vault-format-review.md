@@ -312,10 +312,16 @@ later. It runs from the emulator shell with public fixtures.
 
 The test-only Rust reader opens the same Base and Auth ciphertexts with
 `hpke` 0.15.2. It rejects changed context info, a different sender key
-and opening the Auth fixture in Base mode. The test binary also runs on
-an API 34 arm64 emulator, where the probe's API 37 platform interface is
-unavailable. The mobile release check excludes the HPKE crate.
+and opening the Auth fixture in Base mode. For the shared signed vector,
+it verifies the detached signature with `ed25519-dalek` before decryption.
+A changed signature or either signed field substitution fails at the
+signature check. The mobile release check excludes both crates.
 [Rust library](https://docs.rs/hpke/0.15.2/hpke/)
+[Ed25519 verification](https://docs.rs/ed25519-dalek/3.0.0/ed25519_dalek/struct.VerifyingKey.html#method.verify_strict)
+
+All three tests passed on an API 34 arm64 emulator using the NDK's API 26
+build target. The test binary uses the Rust libraries for signature
+verification and decryption.
 
 ```sh
 cargo test --locked -p authenticator-bridge --test recovery_hpke
