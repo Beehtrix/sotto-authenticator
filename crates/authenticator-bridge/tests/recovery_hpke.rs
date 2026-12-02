@@ -16,11 +16,18 @@ const TRUSTED_SENDER_URI: &str =
 
 #[derive(Debug, PartialEq)]
 enum SignedOpenError {
+    ArchivedBackupDigestMismatch,
+    InvalidArchivedBackup,
     MissingSenderThumbprint,
     InvalidSenderThumbprintUri,
     SenderThumbprintMismatch,
     InvalidSenderSignature,
     Hpke(HpkeError),
+}
+
+struct ArchivedBackupPin<'a> {
+    digest: [u8; 32],
+    sender_uri: &'a str,
 }
 
 #[derive(Clone, Deserialize)]
@@ -86,6 +93,41 @@ impl Vector {
             return Err(SignedOpenError::SenderThumbprintMismatch);
         }
         self.open_signed_base(presented_signer, signature, info, aad)
+    }
+
+    fn open_archived_base(
+        &self,
+        bytes: &[u8],
+        pin: &ArchivedBackupPin<'_>,
+        presented_signer: &VerifyingKey,
+        info: &[u8],
+        aad: &[u8],
+    ) -> Result<Vec<u8>, SignedOpenError> {
+        let digest: [u8; 32] = Sha256::digest(bytes).into();
+        if digest != pin.digest {
+            return Err(SignedOpenError::ArchivedBackupDigestMismatch);
+        }
+
+        // The synthetic backup holds the X25519 encapsulation, ciphertext and Ed25519 signature.
+        let (sealed, signature) = bytes
+            .split_last_chunk::<64>()
+            .ok_or(SignedOpenError::InvalidArchivedBackup)?;
+        let (encapsulation, ciphertext) = sealed
+            .split_at_checked(32)
+            .ok_or(SignedOpenError::InvalidArchivedBackup)?;
+        let selected = Self {
+            recipient_key: self.recipient_key.clone(),
+            sender_key: None,
+            enc: HEXLOWER.encode(encapsulation),
+            ct: HEXLOWER.encode(ciphertext),
+        };
+        selected.open_base_with_sender_thumbprint(
+            Some(pin.sender_uri),
+            presented_signer,
+            &Signature::from_bytes(signature),
+            info,
+            aad,
+        )
     }
 }
 
@@ -331,6 +373,61 @@ fn fresh_restore_keeps_archived_sender_pins_bound_to_their_signers() {
             Err(SignedOpenError::SenderThumbprintMismatch)
         );
     }
+}
+
+#[test]
+fn archived_backup_digest_distinguishes_two_backups_from_the_same_signer() {
+    let vectors = published_vectors();
+    let (signer, signature) = published_sender_signature();
+    let info = hex(&vectors.info);
+    let aad = hex(&vectors.aad);
+    let archived = [
+        hex(&vectors.base.enc).as_slice(),
+        &hex(&vectors.base.ct),
+        &signature.to_bytes(),
+    ]
+    .concat();
+    // Node computed both digests over the complete synthetic backup bytes.
+    let archived_pin = ArchivedBackupPin {
+        digest: hex("12836a2b885b6d91ffb15c14be728a9937330258df853d62c67a8d04df6ac1ba")
+            .try_into()
+            .unwrap(),
+        sender_uri: TRUSTED_SENDER_URI,
+    };
+
+    // CryptoKit sealed a different payload to the same recipient and signed
+    // it using the same public RFC 8032 TEST 1 key material.
+    let other = hex(concat!(
+        "ca468c1f08c51afa2b26c2f04167736fb94f911c94e5fd78e11f90ab418c552b",
+        "67ffd241b2916fbe551113aa138121c98f38ee565401acbaef6a12958057ad2d6541d5964e8cb5",
+        "ffc53ca845a4d1a678eeed91de45bec13baaacdaff78ce0424124de8cfbe256f51",
+        "60fcc1b82ddf263f50297f86e6434566a0c7f094754f9c73222ff5721df60b",
+    ));
+    let other_pin = ArchivedBackupPin {
+        digest: hex("4409f1d7ee5c8265149d7b1d3cd678ae5f65aa8da2ea64929f4883f9363cac11")
+            .try_into()
+            .unwrap(),
+        sender_uri: TRUSTED_SENDER_URI,
+    };
+    let open = |bytes, pin| {
+        vectors
+            .base
+            .open_archived_base(bytes, pin, &signer, &info, &aad)
+    };
+
+    assert_eq!(open(&archived, &archived_pin).unwrap(), hex(&vectors.pt));
+    assert_eq!(
+        open(&other, &other_pin).unwrap(),
+        b"second synthetic backup"
+    );
+    assert_eq!(
+        open(&other, &archived_pin),
+        Err(SignedOpenError::ArchivedBackupDigestMismatch)
+    );
+    assert_eq!(
+        open(&archived, &other_pin),
+        Err(SignedOpenError::ArchivedBackupDigestMismatch)
+    );
 }
 
 #[test]
