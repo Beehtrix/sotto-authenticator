@@ -9,10 +9,15 @@ use sha2::{Digest, Sha256};
 
 type RecoveryKem = X25519HkdfSha256;
 const BASE_SIGNATURE_CONTEXT: &[u8] = b"sotto synthetic HPKE Base signature v1";
+const SENDER_THUMBPRINT_URI_PREFIX: &str = "urn:ietf:params:oauth:jwk-thumbprint:sha-256:";
+// Node independently computed this SHA-256 JWK thumbprint for the public signing fixture.
+const TRUSTED_SENDER_URI: &str =
+    "urn:ietf:params:oauth:jwk-thumbprint:sha-256:kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k";
 
 #[derive(Debug, PartialEq)]
 enum SignedOpenError {
     MissingSenderThumbprint,
+    InvalidSenderThumbprintUri,
     SenderThumbprintMismatch,
     InvalidSenderSignature,
     Hpke(HpkeError),
@@ -69,14 +74,15 @@ impl Vector {
 
     fn open_base_with_sender_thumbprint(
         &self,
-        expected_thumbprint: Option<&[u8; 32]>,
+        expected_uri: Option<&str>,
         presented_signer: &VerifyingKey,
         signature: &Signature,
         info: &[u8],
         aad: &[u8],
     ) -> Result<Vec<u8>, SignedOpenError> {
-        let expected = expected_thumbprint.ok_or(SignedOpenError::MissingSenderThumbprint)?;
-        if sender_thumbprint(presented_signer) != *expected {
+        let expected_uri = expected_uri.ok_or(SignedOpenError::MissingSenderThumbprint)?;
+        let expected = decode_sender_thumbprint_uri(expected_uri)?;
+        if sender_thumbprint(presented_signer) != expected {
             return Err(SignedOpenError::SenderThumbprintMismatch);
         }
         self.open_signed_base(presented_signer, signature, info, aad)
@@ -121,6 +127,19 @@ fn sender_thumbprint(key: &VerifyingKey) -> [u8; 32] {
     let x = BASE64URL_NOPAD.encode(&key.to_bytes());
     let canonical_jwk = format!(r#"{{"crv":"Ed25519","kty":"OKP","x":"{x}"}}"#);
     Sha256::digest(canonical_jwk.as_bytes()).into()
+}
+
+fn decode_sender_thumbprint_uri(uri: &str) -> Result<[u8; 32], SignedOpenError> {
+    // A SHA-256 digest has 43 unpadded base64url characters in the RFC 9278 URI.
+    let encoded = uri
+        .strip_prefix(SENDER_THUMBPRINT_URI_PREFIX)
+        .filter(|encoded| encoded.len() == 43)
+        .ok_or(SignedOpenError::InvalidSenderThumbprintUri)?;
+    let mut digest = [0; 32];
+    BASE64URL_NOPAD
+        .decode_mut(encoded.as_bytes(), &mut digest)
+        .map_err(|_| SignedOpenError::InvalidSenderThumbprintUri)?;
+    Ok(digest)
 }
 
 fn hex(value: &str) -> Vec<u8> {
@@ -192,13 +211,10 @@ fn fresh_restore_requires_an_independent_sender_thumbprint_and_valid_signature()
     let (presented_signer, signature) = published_sender_signature();
     let info = hex(&vectors.info);
     let aad = hex(&vectors.aad);
-    // Fixed expected thumbprint computed independently from the public test key with Node.
-    let trusted_thumbprint: [u8; 32] =
-        hex("90facafea9b1556698540f70c0117a22ea37bd5cf3ed3c47093c1707282b4b89")
-            .try_into()
-            .unwrap();
-    let mut different_thumbprint = trusted_thumbprint;
-    different_thumbprint[0] ^= 1;
+    let different_uri = format!(
+        "{SENDER_THUMBPRINT_URI_PREFIX}{}",
+        BASE64URL_NOPAD.encode(&[0; 32])
+    );
 
     let open = |expected, signature| {
         vectors.base.open_base_with_sender_thumbprint(
@@ -214,11 +230,11 @@ fn fresh_restore_requires_an_independent_sender_thumbprint_and_valid_signature()
         Err(SignedOpenError::MissingSenderThumbprint)
     );
     assert_eq!(
-        open(Some(&different_thumbprint), &signature),
+        open(Some(&different_uri), &signature),
         Err(SignedOpenError::SenderThumbprintMismatch)
     );
     assert_eq!(
-        open(Some(&trusted_thumbprint), &signature).unwrap(),
+        open(Some(TRUSTED_SENDER_URI), &signature).unwrap(),
         hex(&vectors.pt)
     );
 
@@ -226,11 +242,42 @@ fn fresh_restore_requires_an_independent_sender_thumbprint_and_valid_signature()
     changed_signature[0] ^= 1;
     assert_eq!(
         open(
-            Some(&trusted_thumbprint),
+            Some(TRUSTED_SENDER_URI),
             &Signature::from_bytes(&changed_signature)
         ),
         Err(SignedOpenError::InvalidSenderSignature)
     );
+}
+
+#[test]
+fn fresh_restore_rejects_malformed_sender_thumbprint_uris() {
+    let vectors = published_vectors();
+    let (presented_signer, signature) = published_sender_signature();
+    let info = hex(&vectors.info);
+    let aad = hex(&vectors.aad);
+    let shortened = &TRUSTED_SENDER_URI[..TRUSTED_SENDER_URI.len() - 1];
+    let malformed = [
+        TRUSTED_SENDER_URI.replace("sha-256", "sha-512"),
+        format!("{TRUSTED_SENDER_URI}="),
+        format!("{TRUSTED_SENDER_URI}\n"),
+        TRUSTED_SENDER_URI.replace('_', "/"),
+        shortened.to_owned(),
+        // Changing the last character from k to l sets an unused trailing bit.
+        format!("{shortened}l"),
+    ];
+    for uri in malformed {
+        assert_eq!(
+            vectors.base.open_base_with_sender_thumbprint(
+                Some(&uri),
+                &presented_signer,
+                &signature,
+                &info,
+                &aad
+            ),
+            Err(SignedOpenError::InvalidSenderThumbprintUri),
+            "accepted malformed thumbprint URI {uri:?}"
+        );
+    }
 }
 
 #[test]

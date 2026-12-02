@@ -263,17 +263,22 @@ a portable format remain open.
 ### Fresh-install sender thumbprint probe
 
 The Rust test receives the presented Ed25519 public key and the expected
-thumbprint as separate inputs. It computes a SHA-256 JWK thumbprint over
+thumbprint URI as separate inputs. It computes a SHA-256 JWK thumbprint over
 the public `crv`, `kty` and `x` fields in that order. The expected fixture
 value was computed independently with Node. [RFC 7638, section 3](https://www.rfc-editor.org/rfc/rfc7638.html#section-3) ·
 [RFC 8037, section 2](https://www.rfc-editor.org/rfc/rfc8037.html#section-2)
 
-A missing or mismatched expected thumbprint prevents the reader from
+The probe accepts the SHA-256 JWK thumbprint URI prefix followed by
+exactly 43 unpadded base64url characters. It rejects a different algorithm,
+padding, whitespace, invalid alphabet characters, truncation and non-zero
+trailing bits. [RFC 9278, section 3](https://www.rfc-editor.org/rfc/rfc9278.html#section-3)
+
+A missing, malformed or mismatched thumbprint URI prevents the reader from
 opening the synthetic export. A match permits signature verification,
-and a changed signature still fails before decryption. The test ran on
-the host and an API 26 arm64 emulator. A trusted way to deliver the
-thumbprint to the new installation, and the sender key lifecycle, remain
-open. [Rust probe](../../crates/authenticator-bridge/tests/recovery_hpke.rs)
+and a changed signature still fails before decryption. These checks ran on
+the host and an API 26 arm64 emulator. Authenticated delivery of the URI
+to the new installation and the sender key lifecycle remain open.
+[Rust probe](../../crates/authenticator-bridge/tests/recovery_hpke.rs)
 
 ### Shared sender signature vector
 
