@@ -539,6 +539,32 @@ fn fresh_restore_verifies_sender_authorisation_from_recovery_words() {
 }
 
 #[test]
+fn recovery_words_reproduce_the_android_p256_sender_authorisation() {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct AndroidSenderVector {
+        public_key_der: String,
+        sender_authorisation: String,
+    }
+
+    let vector: AndroidSenderVector = serde_json::from_str(include_str!(
+        "../../../scripts/fixtures/android-keystore-p256-sender-signature.json"
+    ))
+    .unwrap();
+    let words = format!("{}art", "abandon ".repeat(23));
+    let transcript = [
+        b"sotto synthetic recovery P-256 sender authorisation v1".as_slice(),
+        &hex(&vector.public_key_der),
+    ]
+    .concat();
+    let proof = synthetic_sender_authority(&words).sign(&transcript);
+    assert_eq!(
+        HEXLOWER.encode(&proof.to_bytes()),
+        vector.sender_authorisation
+    );
+}
+
+#[test]
 fn opens_the_published_auth_vector_only_with_the_expected_sender() {
     let vectors = published_vectors();
     let info = hex(&vectors.info);

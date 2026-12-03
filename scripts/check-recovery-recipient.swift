@@ -13,6 +13,7 @@ private struct SealedFixture {
 
 private enum ProbeError: Error {
     case unexpectedPlaintext(String)
+    case invalidSenderAuthorisation
     case invalidSenderSignature
 }
 
@@ -232,14 +233,43 @@ private struct AndroidKeystoreSignatureVector: Decodable {
     let signatureDer: String
     let encapsulation: String
     let ciphertext: String
+    let senderAuthorisation: String
 }
 
 private let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("fixtures")
 
+private func recoveryAuthority(from entropy: Data) throws -> Curve25519.Signing.PublicKey {
+    // Use the same authority derivation as the Rust recovery-word probe.
+    let seed = HKDF<SHA256>.deriveKey(
+        inputKeyMaterial: SymmetricKey(data: entropy),
+        salt: Data(),
+        info: Data("org.getsotto.sotto-authenticator/recovery-sender-authority/ed25519".utf8),
+        outputByteCount: 32
+    )
+    return try Curve25519.Signing.PrivateKey(rawRepresentation: seed.withUnsafeBytes { Data($0) }).publicKey
+}
+
+private func authorisedP256Sender(
+    der: Data,
+    proof: Data,
+    authority: Curve25519.Signing.PublicKey
+) throws -> P256.Signing.PublicKey {
+    let context = Data("sotto synthetic recovery P-256 sender authorisation v1".utf8)
+    guard authority.isValidSignature(proof, for: context + der) else {
+        throw ProbeError.invalidSenderAuthorisation
+    }
+    return try P256.Signing.PublicKey(derRepresentation: der)
+}
+
 private func checkAndroidKeystoreSignature() throws {
     let url = fixtures.appendingPathComponent("android-keystore-p256-sender-signature.json")
     let vector = try JSONDecoder().decode(AndroidKeystoreSignatureVector.self, from: Data(contentsOf: url))
-    let key = try P256.Signing.PublicKey(derRepresentation: hexBytes(vector.publicKeyDer))
+    // These are the decoded entropy bytes of the two public BIP-39 fixtures.
+    let authority = try recoveryAuthority(from: Data(repeating: 0, count: 32))
+    let otherAuthority = try recoveryAuthority(from: Data(repeating: 0xff, count: 32))
+    let keyDer = hexBytes(vector.publicKeyDer)
+    let proof = hexBytes(vector.senderAuthorisation)
+    let key = try authorisedP256Sender(der: keyDer, proof: proof, authority: authority)
     let signature = try P256.Signing.ECDSASignature(derRepresentation: hexBytes(vector.signatureDer))
     let context = Data("sotto synthetic P-256 recovery sender v1".utf8)
     let encapsulation = hexBytes(vector.encapsulation)
@@ -263,6 +293,19 @@ private func checkAndroidKeystoreSignature() throws {
         precondition(!key.isValidSignature(signature, for: input), "A changed \(field) must fail verification.")
     }
     print("Verified the Android Keystore P-256 signature and rejected three changed inputs.")
+
+    let rejected = [
+        ("different recovery entropy", keyDer, otherAuthority),
+        ("a different P-256 sender key", P256.Signing.PrivateKey().publicKey.derRepresentation, authority),
+    ]
+    for (scenario, der, authority) in rejected {
+        do {
+            _ = try authorisedP256Sender(der: der, proof: proof, authority: authority)
+            preconditionFailure("Sender authorisation accepted \(scenario).")
+        } catch ProbeError.invalidSenderAuthorisation {
+            print("Rejected sender authorisation with \(scenario).")
+        }
+    }
 }
 
 private func checkPublishedVectors() throws {
