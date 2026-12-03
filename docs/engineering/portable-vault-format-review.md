@@ -370,6 +370,25 @@ Physical hardware backing, enforcement of user authentication for backup
 signing, and integration with recovery-word authorisation still need
 verification.
 
+### Android signature verification in CryptoKit
+
+The shared P-256 fixture records the public key, signature and two
+synthetic fields from the API 26 arm64 Keystore test. A temporary local
+capture read those values after the test deleted the signing key.
+CryptoKit imports the DER public key and signature and verifies the
+same test context, encapsulation and ciphertext on macOS. The existing
+Swift recovery check runs the fixture in CI.
+[Public key import](https://developer.apple.com/documentation/cryptokit/p256/signing/publickey/init(derrepresentation:)) ·
+[Signature import](https://developer.apple.com/documentation/cryptokit/p256/signing/ecdsasignature/init(derrepresentation:))
+
+CryptoKit and Node both accepted the original signature and rejected
+changes to each of the three signed inputs. Flipping the last byte of
+the signature failed the Swift check, and restoring the fixture made it
+pass. The probe covers Android-to-macOS signature verification.
+Native iOS signing, recovery-word authorisation of a P-256 signer and
+selection of a portable encoding remain open.
+[Public fixture](../../scripts/fixtures/android-keystore-p256-sender-signature.json)
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
