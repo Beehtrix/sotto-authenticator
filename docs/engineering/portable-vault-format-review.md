@@ -385,9 +385,27 @@ CryptoKit and Node both accepted the original signature and rejected
 changes to each of the three signed inputs. Flipping the last byte of
 the signature failed the Swift check, and restoring the fixture made it
 pass. The probe covers Android-to-macOS signature verification.
-Native iOS signing, recovery-word authorisation of a P-256 signer and
-selection of a portable encoding remain open.
+Native iOS signing and selection of a portable encoding remain open.
 [Public fixture](../../scripts/fixtures/android-keystore-p256-sender-signature.json)
+
+### Recovery-word authorisation of a P-256 sender
+
+The Android fixture now carries a test Ed25519 authorisation for the exact
+DER bytes of its P-256 public key. Node generated the proof from the public
+BIP-39 zero-entropy vector. Rust decoded the 24 words and reproduced the
+proof byte for byte. The proof uses a P-256-specific context and the same
+authority derivation as the Ed25519 sender probe.
+
+On macOS, CryptoKit derives the authority from the decoded fixture entropy.
+It checks the authorisation before importing the P-256 key, then verifies
+the original Android backup signature. Different recovery entropy and a
+different valid P-256 public key both fail authorisation. Bypassing that
+check made the wrong-entropy case fail the test. Restoring the check made
+the probe pass again. [Swift probe](../../scripts/check-recovery-recipient.swift)
+
+The probe covers the two signature checks on synthetic inputs. Native
+enrolment, signing-key rotation and revocation, and the portable format
+remain open.
 
 ### Shared sender signature vector
 
