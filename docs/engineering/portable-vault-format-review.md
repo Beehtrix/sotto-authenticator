@@ -350,6 +350,26 @@ revoked or whether a backup is current. Native protection of the device
 signing key, enrolment and rotation policy, and format approval remain open.
 [Rust probe](../../crates/authenticator-bridge/tests/recovery_hpke.rs)
 
+### Android Keystore sender probe
+
+The instrumentation test generates a temporary P-256 signing key in
+Android Keystore and reloads its entry by alias. The private key offers
+no encoded representation to the test. The key signs a fixed test
+context, a 32-byte placeholder encapsulation and synthetic ciphertext
+with SHA-256 and ECDSA. The test deletes the alias and reconstructs the
+verification key from its X.509 public encoding. [Android Keystore](https://developer.android.com/privacy-and-security/keystore)
+
+On the Android 8.0.0 API 26 arm64 emulator, the public key verified the
+original signature after deletion and rejected a substitution in either
+signed field. Omitting the ciphertext from the signature input failed
+the substitution assertion. Restoring it made the test pass again.
+[Android sender test](../../apps/android/app/src/androidTest/java/dev/getsotto/authenticator/RecoverySenderKeystoreTest.kt)
+
+This evidence covers signing and public-key verification on the emulator.
+Physical hardware backing, enforcement of user authentication for backup
+signing, and integration with recovery-word authorisation still need
+verification.
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
