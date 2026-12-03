@@ -272,15 +272,21 @@ mod tests {
             Ok("287082".to_owned())
         );
         assert_eq!(
-            generate_totp_code(secret, 59, parameters(TotpAlgorithm::Sha1, 7)),
+            generate_totp_code(secret.clone(), 59, parameters(TotpAlgorithm::Sha1, 7)),
             Ok("4287082".to_owned())
         );
+        // Timestamp 4500 yields codes that start with zero at widths 6 and 7,
+        // so padding regressions cannot hide behind a leading nonzero digit.
         assert_eq!(
-            generate_totp_code(
-                base32(b"12345678901234567890"),
-                1_111_111_109,
-                parameters(TotpAlgorithm::Sha1, 8)
-            ),
+            generate_totp_code(secret.clone(), 4500, parameters(TotpAlgorithm::Sha1, 6)),
+            Ok("072172".to_owned())
+        );
+        assert_eq!(
+            generate_totp_code(secret.clone(), 4500, parameters(TotpAlgorithm::Sha1, 7)),
+            Ok("0072172".to_owned())
+        );
+        assert_eq!(
+            generate_totp_code(secret, 1_111_111_109, parameters(TotpAlgorithm::Sha1, 8)),
             Ok("07081804".to_owned())
         );
     }
