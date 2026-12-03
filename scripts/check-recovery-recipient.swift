@@ -227,9 +227,46 @@ private struct SenderSignatureVector: Decodable {
     let signature: String
 }
 
+private struct AndroidKeystoreSignatureVector: Decodable {
+    let publicKeyDer: String
+    let signatureDer: String
+    let encapsulation: String
+    let ciphertext: String
+}
+
+private let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("fixtures")
+
+private func checkAndroidKeystoreSignature() throws {
+    let url = fixtures.appendingPathComponent("android-keystore-p256-sender-signature.json")
+    let vector = try JSONDecoder().decode(AndroidKeystoreSignatureVector.self, from: Data(contentsOf: url))
+    let key = try P256.Signing.PublicKey(derRepresentation: hexBytes(vector.publicKeyDer))
+    let signature = try P256.Signing.ECDSASignature(derRepresentation: hexBytes(vector.signatureDer))
+    let context = Data("sotto synthetic P-256 recovery sender v1".utf8)
+    let encapsulation = hexBytes(vector.encapsulation)
+    let ciphertext = hexBytes(vector.ciphertext)
+    precondition(encapsulation.count == 32 && !ciphertext.isEmpty, "Invalid Android signature fixture framing.")
+    precondition(
+        key.isValidSignature(signature, for: context + encapsulation + ciphertext),
+        "CryptoKit must verify the Android Keystore signature."
+    )
+
+    var changedEncapsulation = encapsulation
+    changedEncapsulation[0] ^= 1
+    var changedCiphertext = ciphertext
+    changedCiphertext[0] ^= 1
+    let changed = [
+        ("encapsulation", context + changedEncapsulation + ciphertext),
+        ("ciphertext", context + encapsulation + changedCiphertext),
+        ("context", Data("different recovery context".utf8) + encapsulation + ciphertext),
+    ]
+    for (field, input) in changed {
+        precondition(!key.isValidSignature(signature, for: input), "A changed \(field) must fail verification.")
+    }
+    print("Verified the Android Keystore P-256 signature and rejected three changed inputs.")
+}
+
 private func checkPublishedVectors() throws {
     // Public RFC 9180 Appendix A.2 vectors, using the first message of each mode.
-    let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("fixtures")
     let fixtureURL = fixtures.appendingPathComponent("hpke-x25519-chacha20.json")
     let vectors = try JSONDecoder().decode(PublishedVectors.self, from: Data(contentsOf: fixtureURL))
     let signatureURL = fixtures.appendingPathComponent("hpke-base-sender-signature.json")
@@ -277,3 +314,4 @@ private func checkPublishedVectors() throws {
 
 try runProbe()
 try checkPublishedVectors()
+try checkAndroidKeystoreSignature()
