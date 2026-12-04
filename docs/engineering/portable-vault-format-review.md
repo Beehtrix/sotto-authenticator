@@ -425,6 +425,23 @@ signing, user-presence enforcement and native enrolment still need
 separate evidence.
 [iOS sender test](../../apps/ios/KeychainTests/RecoverySenderSecurityTests.swift)
 
+### Recovery authorisation of an iOS sender
+
+The simulator test now creates an Ed25519 authorisation for the DER
+public key of its ephemeral Security framework signer. The reader
+recreates the authority from the decoded public BIP-39 fixture, checks
+the authorisation for that exact sender key and then verifies the P-256
+backup signature before opening the synthetic HPKE ciphertext.
+
+On the iOS 26.4.1 arm64 simulator, the original backup opened and both
+signed-field substitutions failed. Different recovery entropy and a
+different valid P-256 public key each failed the authorisation check.
+Bypassing the check caused both rejection assertions to fail. All 13
+simulator tests passed after restoring the check. The test uses a
+software key. Physical-device enrolment and protected
+signing, key rotation and revocation, and format approval remain open.
+[iOS sender test](../../apps/ios/KeychainTests/RecoverySenderSecurityTests.swift)
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
