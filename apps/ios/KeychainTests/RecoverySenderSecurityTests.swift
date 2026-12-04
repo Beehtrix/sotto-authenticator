@@ -4,7 +4,7 @@ import Security
 import Testing
 
 struct RecoverySenderSecurityTests {
-    @Test func verifiesASecurityFrameworkSignatureWithOnlyPublicBytes() throws {
+    @Test func opensTheBackupFromARecoveryAuthorisedSecurityFrameworkKey() throws {
         let suite = HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly
         let info = Data("sotto synthetic iOS recovery sender".utf8)
         let framing = Data("synthetic recovery framing".utf8)
@@ -17,7 +17,11 @@ struct RecoverySenderSecurityTests {
         let (publicKeyDer, signatureDer) = try signWithDisposableKey(
             signatureInput(encapsulation: encapsulation, ciphertext: ciphertext)
         )
-        let publicKey = try P256.Signing.PublicKey(derRepresentation: publicKeyDer)
+        // Use the decoded entropy of the public 24-word BIP-39 fixture.
+        let entropy = Data(repeating: 0, count: 32)
+        let proof = try recoveryAuthority(from: entropy).signature(for: authorisationInput(publicKeyDer))
+        let authority = try recoveryAuthority(from: entropy).publicKey
+        let publicKey = try authorisedSender(publicKeyDer, proof: proof, authority: authority)
         let signature = try P256.Signing.ECDSASignature(derRepresentation: signatureDer)
         try #require(publicKey.isValidSignature(
             signature,
@@ -45,6 +49,45 @@ struct RecoverySenderSecurityTests {
             signature,
             for: signatureInput(encapsulation: encapsulation, ciphertext: changedCiphertext)
         ), "A changed ciphertext must fail signature verification.")
+
+        let differentAuthority = try recoveryAuthority(from: Data(repeating: 0xff, count: 32)).publicKey
+        #expect(throws: SenderAuthorisationError.invalidProof) {
+            try authorisedSender(publicKeyDer, proof: proof, authority: differentAuthority)
+        }
+
+        let differentSenderDer = P256.Signing.PrivateKey().publicKey.derRepresentation
+        #expect(throws: SenderAuthorisationError.invalidProof) {
+            try authorisedSender(differentSenderDer, proof: proof, authority: authority)
+        }
+    }
+
+    private enum SenderAuthorisationError: Error {
+        case invalidProof
+    }
+
+    private func recoveryAuthority(from entropy: Data) throws -> Curve25519.Signing.PrivateKey {
+        let seed = HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: SymmetricKey(data: entropy),
+            salt: Data(),
+            info: Data("org.getsotto.sotto-authenticator/recovery-sender-authority/ed25519".utf8),
+            outputByteCount: 32
+        )
+        return try Curve25519.Signing.PrivateKey(rawRepresentation: seed.withUnsafeBytes { Data($0) })
+    }
+
+    private func authorisationInput(_ publicKeyDer: Data) -> Data {
+        Data("sotto synthetic recovery P-256 sender authorisation v1".utf8) + publicKeyDer
+    }
+
+    private func authorisedSender(
+        _ publicKeyDer: Data,
+        proof: Data,
+        authority: Curve25519.Signing.PublicKey
+    ) throws -> P256.Signing.PublicKey {
+        guard authority.isValidSignature(proof, for: authorisationInput(publicKeyDer)) else {
+            throw SenderAuthorisationError.invalidProof
+        }
+        return try P256.Signing.PublicKey(derRepresentation: publicKeyDer)
     }
 
     private func signatureInput(encapsulation: Data, ciphertext: Data) -> Data {
