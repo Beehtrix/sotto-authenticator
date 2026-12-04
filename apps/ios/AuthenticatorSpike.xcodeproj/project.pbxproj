@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		07925332C17F7A175E0F9E8D /* LocalVaultDirectoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F87972DE07373444128E08B /* LocalVaultDirectoryTests.swift */; };
+		152C7DED0ADFA8CC958F4A2E /* RecoverySenderSecurityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ED207EC5D93EA2818E0E98D /* RecoverySenderSecurityTests.swift */; };
 		1810A5B68C4B6B0DBA0ED491 /* ProtectedKeyExperiment.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9FD8B68AF86A74F57B5C43B /* ProtectedKeyExperiment.swift */; };
 		1BB4A645FC7E1E58B0D4E5CE /* RecoveryRecipientKeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45F05E47D70F045E398F3D29 /* RecoveryRecipientKeychainTests.swift */; };
 		1EF9A028B3F5A99970E50B5A /* LocalVaultDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BD84DC65E42A2A16D3AD761 /* LocalVaultDirectory.swift */; };
@@ -38,6 +39,7 @@
 /* Begin PBXFileReference section */
 		00535EAF1B1736C67F41D49E /* VaultKeyExperimentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultKeyExperimentTests.swift; sourceTree = "<group>"; };
 		13088C350EB4FF76681BDC2D /* authenticator_bridgeFFI.modulemap */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.module-map"; path = authenticator_bridgeFFI.modulemap; sourceTree = "<group>"; };
+		1ED207EC5D93EA2818E0E98D /* RecoverySenderSecurityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoverySenderSecurityTests.swift; sourceTree = "<group>"; };
 		2F87972DE07373444128E08B /* LocalVaultDirectoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalVaultDirectoryTests.swift; sourceTree = "<group>"; };
 		3898E127007E3C5D9C5C56FD /* VaultKeyExperiment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultKeyExperiment.swift; sourceTree = "<group>"; };
 		3A757B042BB16CB9661725A6 /* DocumentSaveExperiment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentSaveExperiment.swift; sourceTree = "<group>"; };
@@ -101,6 +103,7 @@
 			isa = PBXGroup;
 			children = (
 				45F05E47D70F045E398F3D29 /* RecoveryRecipientKeychainTests.swift */,
+				1ED207EC5D93EA2818E0E98D /* RecoverySenderSecurityTests.swift */,
 				00535EAF1B1736C67F41D49E /* VaultKeyExperimentTests.swift */,
 			);
 			path = KeychainTests;
@@ -236,6 +239,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				1BB4A645FC7E1E58B0D4E5CE /* RecoveryRecipientKeychainTests.swift in Sources */,
+				152C7DED0ADFA8CC958F4A2E /* RecoverySenderSecurityTests.swift in Sources */,
 				C132186C28C237BA57657252 /* VaultKeyExperimentTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

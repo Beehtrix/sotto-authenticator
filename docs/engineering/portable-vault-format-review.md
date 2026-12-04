@@ -385,7 +385,7 @@ CryptoKit and Node both accepted the original signature and rejected
 changes to each of the three signed inputs. Flipping the last byte of
 the signature failed the Swift check, and restoring the fixture made it
 pass. The probe covers Android-to-macOS signature verification.
-Native iOS signing and selection of a portable encoding remain open.
+Physical-device iOS signing and selection of a portable encoding remain open.
 [Public fixture](../../scripts/fixtures/android-keystore-p256-sender-signature.json)
 
 ### Recovery-word authorisation of a P-256 sender
@@ -406,6 +406,24 @@ the probe pass again. [Swift probe](../../scripts/check-recovery-recipient.swift
 The probe covers the two signature checks on synthetic inputs. Native
 enrolment, signing-key rotation and revocation, and the portable format
 remain open.
+
+### iOS Security framework sender probe
+
+The simulator test seals a synthetic HPKE backup, then signs the same
+P-256 test context and backup fields used by the Android probe. It creates
+an ephemeral Security framework key and converts the X9.63 public key to
+DER for the reader. The reader imports the public key and signature,
+verifies the signature and then opens the original ciphertext with the
+recovery key. [Apple signature API](https://developer.apple.com/documentation/security/seckeycreatesignature(_:_:_:_:)) ·
+[Apple public-key encoding](https://developer.apple.com/documentation/security/seckeycopyexternalrepresentation(_:_:))
+
+The iOS 26.4.1 arm64 simulator verified the original signature and rejected
+a change to either signed field. Omitting ciphertext from the signed
+input failed the substitution assertion. All 13 simulator tests passed
+after restoration. The test exercises a software key. Secure Enclave
+signing, user-presence enforcement and native enrolment still need
+separate evidence.
+[iOS sender test](../../apps/ios/KeychainTests/RecoverySenderSecurityTests.swift)
 
 ### Shared sender signature vector
 
