@@ -506,6 +506,31 @@ This test models a reader that has trusted history. How the reader
 obtains and durably retains that history, including after device loss,
 remains open. [iOS checkpoint test](../../apps/ios/KeychainTests/RecoverySenderSecurityTests.swift)
 
+### Revocation history in the iOS Keychain
+
+The iOS test fixture stores one minimum checkpoint sequence per
+recovery authority in a device-only Keychain item that is accessible
+while the device is unlocked, with synchronisation disabled. The
+fixture verifies the authority's signature and compares the sequence
+with the stored minimum before advancing it.
+[Keychain accessibility](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly) ·
+[Keychain synchronisation](https://developer.apple.com/documentation/security/ksecattrsynchronizable)
+
+A fresh Keychain lookup in the same simulator session returned the
+newer sequence. An older signed checkpoint and a checkpoint with an
+altered sequence both failed verification and left the record
+unchanged. A lookup for a different authority found no history. The
+reader rejected the older checkpoint using the sequence from
+Keychain. [iOS checkpoint test](../../apps/ios/KeychainTests/RecoverySenderSecurityTests.swift)
+
+Omitting the Keychain update left the first sequence in place and the
+older checkpoint could still open the synthetic backup. All 17
+simulator tests passed after restoring the update on iOS 26.4.1 arm64.
+
+The test exercises sequential writes within one simulator session.
+Persistence across app relaunch, concurrent updates, physical-device
+behaviour and trust after device loss remain open.
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
