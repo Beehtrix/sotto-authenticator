@@ -75,8 +75,7 @@ struct RecoverySenderSecurityTests {
         let authority = try recoveryAuthority(from: entropy).publicKey
         let originalSender = try P256.Signing.PublicKey(derRepresentation: original.publicKeyDer)
         let replacementSender = try P256.Signing.PublicKey(derRepresentation: replacement.publicKeyDer)
-        let proof = try enrolmentKey.signature(for: revocationInput(originalSender))
-        let revocation = SenderRevocation(sender: originalSender, proof: proof)
+        let revocation = try signedCheckpoint(sequence: 2, revokedSenders: [originalSender], authority: enrolmentKey)
 
         #expect(try open(original, proof: originalProof, authority: authority, with: recoveryKey) == originalPayload)
 
@@ -85,17 +84,57 @@ struct RecoverySenderSecurityTests {
         }
         let openedReplacement = try open(
             replacement, proof: replacementProof, authority: authority,
-            revocation: revocation, with: recoveryKey
+            revocation: revocation, minimumRevocationSequence: 2, with: recoveryKey
         )
         #expect(openedReplacement == replacementPayload)
 
-        let retargeted = SenderRevocation(sender: replacementSender, proof: proof)
+        let retargeted = RevocationCheckpoint(sequence: 2, revokedSenders: [replacementSender], proof: revocation.proof)
         #expect(throws: BackupVerificationError.invalidRevocation) {
             try open(replacement, proof: replacementProof, authority: authority, revocation: retargeted, with: recoveryKey)
         }
-        let wrongPurpose = SenderRevocation(sender: originalSender, proof: originalProof)
+        let wrongPurpose = RevocationCheckpoint(sequence: 2, revokedSenders: [originalSender], proof: originalProof)
         #expect(throws: BackupVerificationError.invalidRevocation) {
             try open(original, proof: originalProof, authority: authority, revocation: wrongPurpose, with: recoveryKey)
+        }
+    }
+
+    @Test func restoreRejectsASignedCheckpointOlderThanLocalHistory() throws {
+        let payload = Data("synthetic backup before sender revocation".utf8)
+        let recoveryKey = Curve25519.KeyAgreement.PrivateKey()
+        let backup = try sealAndSign(payload, to: recoveryKey.publicKey)
+        let enrolmentKey = try recoveryAuthority(from: entropy)
+        let proof = try enrolmentKey.signature(for: authorisationInput(backup.publicKeyDer))
+        let authority = try recoveryAuthority(from: entropy).publicKey
+        let sender = try P256.Signing.PublicKey(derRepresentation: backup.publicKeyDer)
+        let oldestAcceptedSequence: UInt64 = 2
+        let older = try signedCheckpoint(sequence: 1, revokedSenders: [], authority: enrolmentKey)
+        let current = try signedCheckpoint(sequence: 2, revokedSenders: [sender], authority: enrolmentKey)
+
+        #expect(try open(backup, proof: proof, authority: authority, revocation: older, with: recoveryKey) == payload)
+        #expect(throws: BackupVerificationError.staleRevocation) {
+            try open(
+                backup, proof: proof, authority: authority, revocation: older,
+                minimumRevocationSequence: oldestAcceptedSequence, with: recoveryKey
+            )
+        }
+        #expect(throws: BackupVerificationError.missingRevocation) {
+            try open(
+                backup, proof: proof, authority: authority,
+                minimumRevocationSequence: oldestAcceptedSequence, with: recoveryKey
+            )
+        }
+        let relabelled = RevocationCheckpoint(sequence: 2, revokedSenders: [], proof: older.proof)
+        #expect(throws: BackupVerificationError.invalidRevocation) {
+            try open(
+                backup, proof: proof, authority: authority, revocation: relabelled,
+                minimumRevocationSequence: oldestAcceptedSequence, with: recoveryKey
+            )
+        }
+        #expect(throws: BackupVerificationError.revokedSender) {
+            try open(
+                backup, proof: proof, authority: authority, revocation: current,
+                minimumRevocationSequence: oldestAcceptedSequence, with: recoveryKey
+            )
         }
     }
 
@@ -106,8 +145,9 @@ struct RecoverySenderSecurityTests {
         let signatureDer: Data
     }
 
-    private struct SenderRevocation {
-        let sender: P256.Signing.PublicKey
+    private struct RevocationCheckpoint {
+        let sequence: UInt64
+        let revokedSenders: [P256.Signing.PublicKey]
         let proof: Data
     }
 
@@ -133,17 +173,25 @@ struct RecoverySenderSecurityTests {
         _ backup: SignedBackup,
         proof: Data,
         authority: Curve25519.Signing.PublicKey,
-        revocation: SenderRevocation? = nil,
+        revocation: RevocationCheckpoint? = nil,
+        minimumRevocationSequence: UInt64? = nil,
         with recipientPrivate: Curve25519.KeyAgreement.PrivateKey
     ) throws -> Data {
         let publicKey = try authorisedSender(backup.publicKeyDer, proof: proof, authority: authority)
         if let revocation {
-            guard authority.isValidSignature(revocation.proof, for: revocationInput(revocation.sender)) else {
+            let input = revocationInput(sequence: revocation.sequence, revokedSenders: revocation.revokedSenders)
+            guard authority.isValidSignature(revocation.proof, for: input) else {
                 throw BackupVerificationError.invalidRevocation
             }
-            guard revocation.sender.x963Representation != publicKey.x963Representation else {
+            if let minimumRevocationSequence, revocation.sequence < minimumRevocationSequence {
+                throw BackupVerificationError.staleRevocation
+            }
+            let senderPoint = publicKey.x963Representation
+            if revocation.revokedSenders.contains(where: { $0.x963Representation == senderPoint }) {
                 throw BackupVerificationError.revokedSender
             }
+        } else if minimumRevocationSequence != nil {
+            throw BackupVerificationError.missingRevocation
         }
         let signature = try P256.Signing.ECDSASignature(derRepresentation: backup.signatureDer)
         guard publicKey.isValidSignature(
@@ -164,6 +212,8 @@ struct RecoverySenderSecurityTests {
     private enum BackupVerificationError: Error {
         case invalidAuthorisation
         case invalidRevocation
+        case missingRevocation
+        case staleRevocation
         case revokedSender
         case invalidSignature
     }
@@ -182,9 +232,23 @@ struct RecoverySenderSecurityTests {
         Data("sotto synthetic recovery P-256 sender authorisation v1".utf8) + publicKeyDer
     }
 
-    private func revocationInput(_ sender: P256.Signing.PublicKey) -> Data {
-        // Bind revocation to the curve point so public-key encodings cannot change its identity.
-        Data("sotto synthetic recovery P-256 sender revocation v1".utf8) + sender.x963Representation
+    private func signedCheckpoint(
+        sequence: UInt64,
+        revokedSenders: [P256.Signing.PublicKey],
+        authority: Curve25519.Signing.PrivateKey
+    ) throws -> RevocationCheckpoint {
+        let proof = try authority.signature(for: revocationInput(sequence: sequence, revokedSenders: revokedSenders))
+        return RevocationCheckpoint(sequence: sequence, revokedSenders: revokedSenders, proof: proof)
+    }
+
+    private func revocationInput(sequence: UInt64, revokedSenders: [P256.Signing.PublicKey]) -> Data {
+        var input = Data("sotto synthetic recovery P-256 revocation checkpoint v1".utf8)
+        input.append(withUnsafeBytes(of: sequence.bigEndian) { Data($0) })
+        // Each uncompressed P-256 point has a fixed width and identifies the sender across encodings.
+        for sender in revokedSenders {
+            input.append(sender.x963Representation)
+        }
+        return input
     }
 
     private func authorisedSender(
