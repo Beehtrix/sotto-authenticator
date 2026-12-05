@@ -63,11 +63,52 @@ struct RecoverySenderSecurityTests {
         }
     }
 
+    @Test func aSignedRevocationStopsRestoreForTheNamedSender() throws {
+        let originalPayload = Data("original synthetic backup".utf8)
+        let replacementPayload = Data("replacement synthetic backup".utf8)
+        let recoveryKey = Curve25519.KeyAgreement.PrivateKey()
+        let original = try sealAndSign(originalPayload, to: recoveryKey.publicKey)
+        let replacement = try sealAndSign(replacementPayload, to: recoveryKey.publicKey)
+        let enrolmentKey = try recoveryAuthority(from: entropy)
+        let originalProof = try enrolmentKey.signature(for: authorisationInput(original.publicKeyDer))
+        let replacementProof = try enrolmentKey.signature(for: authorisationInput(replacement.publicKeyDer))
+        let authority = try recoveryAuthority(from: entropy).publicKey
+        let originalSender = try P256.Signing.PublicKey(derRepresentation: original.publicKeyDer)
+        let replacementSender = try P256.Signing.PublicKey(derRepresentation: replacement.publicKeyDer)
+        let proof = try enrolmentKey.signature(for: revocationInput(originalSender))
+        let revocation = SenderRevocation(sender: originalSender, proof: proof)
+
+        #expect(try open(original, proof: originalProof, authority: authority, with: recoveryKey) == originalPayload)
+
+        #expect(throws: BackupVerificationError.revokedSender) {
+            try open(original, proof: originalProof, authority: authority, revocation: revocation, with: recoveryKey)
+        }
+        let openedReplacement = try open(
+            replacement, proof: replacementProof, authority: authority,
+            revocation: revocation, with: recoveryKey
+        )
+        #expect(openedReplacement == replacementPayload)
+
+        let retargeted = SenderRevocation(sender: replacementSender, proof: proof)
+        #expect(throws: BackupVerificationError.invalidRevocation) {
+            try open(replacement, proof: replacementProof, authority: authority, revocation: retargeted, with: recoveryKey)
+        }
+        let wrongPurpose = SenderRevocation(sender: originalSender, proof: originalProof)
+        #expect(throws: BackupVerificationError.invalidRevocation) {
+            try open(original, proof: originalProof, authority: authority, revocation: wrongPurpose, with: recoveryKey)
+        }
+    }
+
     private struct SignedBackup {
         var encapsulation: Data
         var ciphertext: Data
         let publicKeyDer: Data
         let signatureDer: Data
+    }
+
+    private struct SenderRevocation {
+        let sender: P256.Signing.PublicKey
+        let proof: Data
     }
 
     private func sealAndSign(
@@ -92,9 +133,18 @@ struct RecoverySenderSecurityTests {
         _ backup: SignedBackup,
         proof: Data,
         authority: Curve25519.Signing.PublicKey,
+        revocation: SenderRevocation? = nil,
         with recipientPrivate: Curve25519.KeyAgreement.PrivateKey
     ) throws -> Data {
         let publicKey = try authorisedSender(backup.publicKeyDer, proof: proof, authority: authority)
+        if let revocation {
+            guard authority.isValidSignature(revocation.proof, for: revocationInput(revocation.sender)) else {
+                throw BackupVerificationError.invalidRevocation
+            }
+            guard revocation.sender.x963Representation != publicKey.x963Representation else {
+                throw BackupVerificationError.revokedSender
+            }
+        }
         let signature = try P256.Signing.ECDSASignature(derRepresentation: backup.signatureDer)
         guard publicKey.isValidSignature(
             signature,
@@ -113,6 +163,8 @@ struct RecoverySenderSecurityTests {
 
     private enum BackupVerificationError: Error {
         case invalidAuthorisation
+        case invalidRevocation
+        case revokedSender
         case invalidSignature
     }
 
@@ -128,6 +180,11 @@ struct RecoverySenderSecurityTests {
 
     private func authorisationInput(_ publicKeyDer: Data) -> Data {
         Data("sotto synthetic recovery P-256 sender authorisation v1".utf8) + publicKeyDer
+    }
+
+    private func revocationInput(_ sender: P256.Signing.PublicKey) -> Data {
+        // Bind revocation to the curve point so public-key encodings cannot change its identity.
+        Data("sotto synthetic recovery P-256 sender revocation v1".utf8) + sender.x963Representation
     }
 
     private func authorisedSender(
