@@ -180,6 +180,57 @@ struct RecoverySenderSecurityTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func keychainRejectsALowerCheckpointAfterAnInterleavedWrite(startsWithHistory: Bool) throws {
+        let enrolment = try recoveryAuthority(from: entropy)
+        let namespace = "dev.getsotto.test.revocation-history.\(UUID().uuidString)"
+        let history = CheckpointHistory(namespace: namespace, authority: enrolment.publicKey)
+        let otherWriter = CheckpointHistory(namespace: namespace, authority: enrolment.publicKey)
+        defer { SecItemDelete(history.query as CFDictionary) }
+
+        let startingSequence: UInt64? = startsWithHistory ? 1 : nil
+        if let startingSequence {
+            try remember(signedCheckpoint(sequence: startingSequence, revokedSenders: [], authority: enrolment), in: history)
+        }
+        let lower = try signedCheckpoint(sequence: 2, revokedSenders: [], authority: enrolment)
+        let higher = try signedCheckpoint(sequence: 3, revokedSenders: [], authority: enrolment)
+
+        #expect(throws: BackupVerificationError.staleRevocation) {
+            try remember(lower, in: history) { previous in
+                if previous == startingSequence {
+                    try remember(higher, in: otherWriter)
+                }
+            }
+        }
+        #expect(try history.minimumSequence() == 3)
+    }
+
+    @Test(arguments: [false, true])
+    func keychainRetriesAHigherCheckpointAfterAnInterleavedWrite(startsWithHistory: Bool) throws {
+        let enrolment = try recoveryAuthority(from: entropy)
+        let namespace = "dev.getsotto.test.revocation-history.\(UUID().uuidString)"
+        let history = CheckpointHistory(namespace: namespace, authority: enrolment.publicKey)
+        let otherWriter = CheckpointHistory(namespace: namespace, authority: enrolment.publicKey)
+        defer { SecItemDelete(history.query as CFDictionary) }
+
+        let startingSequence: UInt64? = startsWithHistory ? 1 : nil
+        if let startingSequence {
+            try remember(signedCheckpoint(sequence: startingSequence, revokedSenders: [], authority: enrolment), in: history)
+        }
+        let lower = try signedCheckpoint(sequence: 2, revokedSenders: [], authority: enrolment)
+        let higher = try signedCheckpoint(sequence: 3, revokedSenders: [], authority: enrolment)
+
+        var observedSequences: [UInt64?] = []
+        try remember(higher, in: history) { previous in
+            observedSequences.append(previous)
+            if previous == startingSequence {
+                try remember(lower, in: otherWriter)
+            }
+        }
+        #expect(observedSequences == [startingSequence, lower.sequence])
+        #expect(try history.minimumSequence() == 3)
+    }
+
     private struct SignedBackup {
         var encapsulation: Data
         var ciphertext: Data
@@ -208,7 +259,7 @@ struct RecoverySenderSecurityTests {
 
         func minimumSequence() throws -> UInt64? {
             var lookup = query
-            lookup[kSecReturnData as String] = true
+            lookup[kSecReturnAttributes as String] = true
             lookup[kSecMatchLimit as String] = kSecMatchLimitOne
             var result: CFTypeRef?
             let status = SecItemCopyMatching(lookup as CFDictionary, &result)
@@ -216,30 +267,57 @@ struct RecoverySenderSecurityTests {
                 return nil
             }
             try #require(status == errSecSuccess)
-            let data = try #require(result as? Data)
+            let attributes = try #require(result as? [String: Any])
+            let data = try #require(attributes[kSecAttrGeneric as String] as? Data)
             try #require(data.count == MemoryLayout<UInt64>.size)
             return data.withUnsafeBytes { UInt64(bigEndian: $0.loadUnaligned(as: UInt64.self)) }
         }
 
-        func write(_ sequence: UInt64, replacingExistingItem: Bool) throws {
-            let value = withUnsafeBytes(of: sequence.bigEndian) { Data($0) }
-            if replacingExistingItem {
-                let update = [kSecValueData as String: value]
-                try #require(SecItemUpdate(query as CFDictionary, update as CFDictionary) == errSecSuccess)
+        func write(_ sequence: UInt64, ifSequenceIs previous: UInt64?) throws -> Bool {
+            let value = sequenceBytes(sequence)
+            var item = query
+            if let previous {
+                // Match the sequence this writer read so it cannot overwrite a newer checkpoint.
+                item[kSecAttrGeneric as String] = sequenceBytes(previous)
+                let update = [kSecAttrGeneric as String: value]
+                let status = SecItemUpdate(item as CFDictionary, update as CFDictionary)
+                if status == errSecItemNotFound {
+                    return false
+                }
+                try #require(status == errSecSuccess)
             } else {
-                var item = query
                 item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-                item[kSecValueData as String] = value
-                try #require(SecItemAdd(item as CFDictionary, nil) == errSecSuccess)
+                item[kSecAttrGeneric as String] = value
+                item[kSecValueData as String] = Data()
+                let status = SecItemAdd(item as CFDictionary, nil)
+                if status == errSecDuplicateItem {
+                    return false
+                }
+                try #require(status == errSecSuccess)
             }
+            return true
+        }
+
+        private func sequenceBytes(_ sequence: UInt64) -> Data {
+            withUnsafeBytes(of: sequence.bigEndian) { Data($0) }
         }
     }
 
-    private func remember(_ checkpoint: RevocationCheckpoint, in history: CheckpointHistory) throws {
-        let previous = try history.minimumSequence()
-        try verifyCheckpoint(checkpoint, authority: history.authority, minimumSequence: previous)
-        if checkpoint.sequence != previous {
-            try history.write(checkpoint.sequence, replacingExistingItem: previous != nil)
+    private func remember(
+        _ checkpoint: RevocationCheckpoint,
+        in history: CheckpointHistory,
+        beforeWrite: (UInt64?) throws -> Void = { _ in }
+    ) throws {
+        while true {
+            let previous = try history.minimumSequence()
+            try verifyCheckpoint(checkpoint, authority: history.authority, minimumSequence: previous)
+            if checkpoint.sequence == previous {
+                return
+            }
+            try beforeWrite(previous)
+            if try history.write(checkpoint.sequence, ifSequenceIs: previous) {
+                return
+            }
         }
     }
 
