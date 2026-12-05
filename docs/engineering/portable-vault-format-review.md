@@ -442,6 +442,24 @@ software key. Physical-device enrolment and protected
 signing, key rotation and revocation, and format approval remain open.
 [iOS sender test](../../apps/ios/KeychainTests/RecoverySenderSecurityTests.swift)
 
+### iOS signing-key rotation probe
+
+The simulator test seals two synthetic backups to the same recovery
+recipient. Each uses a fresh Security framework signing key, and the
+same recovery authority issues a separate authorisation for each
+public key. The replacement backup opens with its own proof. The older
+backup still opens with the original proof, and either crossed pairing
+fails at authorisation before the reader opens the backup.
+
+Bypassing authorisation let both crossed pairings return plaintext on
+the iOS 26.4.1 arm64 simulator. All 14 simulator tests passed after
+restoring the check.
+
+This test models rotation with the recovery words unchanged. It shows
+why an offline reader can still accept archived backups from the older
+signer. Revocation after key compromise still needs separate trusted
+information. [iOS sender test](../../apps/ios/KeychainTests/RecoverySenderSecurityTests.swift)
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
