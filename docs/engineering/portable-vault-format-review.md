@@ -460,6 +460,30 @@ why an offline reader can still accept archived backups from the older
 signer. Revocation after key compromise still needs separate trusted
 information. [iOS sender test](../../apps/ios/KeychainTests/RecoverySenderSecurityTests.swift)
 
+### Signed sender revocation probe
+
+The iOS simulator reader takes a separately supplied revocation signed
+by the recovery authority. The statement binds a dedicated revocation
+context to the uncompressed P-256 public point, so the check identifies
+the sender independently of its public-key encoding. The reader checks
+the revocation before verifying the device signature and opening the
+backup.
+
+The original backup opens before the reader receives the revocation.
+With the valid statement supplied, the reader rejects the original
+sender and opens the replacement backup. It also rejects statements
+retargeted to a different key and enrolment proofs supplied as
+revocations.
+
+Skipping the revoked-sender comparison let the old backup open on
+the iOS 26.4.1 arm64 simulator. All 15 simulator tests passed after
+restoring the check.
+
+This probe applies the revocation to the named sender even for backups
+created before revocation. Delivery, freshness and the policy for
+recovering archived backups still need review.
+[iOS sender test](../../apps/ios/KeychainTests/RecoverySenderSecurityTests.swift)
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
