@@ -527,9 +527,33 @@ Omitting the Keychain update left the first sequence in place and the
 older checkpoint could still open the synthetic backup. All 17
 simulator tests passed after restoring the update on iOS 26.4.1 arm64.
 
-The test exercises sequential writes within one simulator session.
-Persistence across app relaunch, concurrent updates, physical-device
-behaviour and trust after device loss remain open.
+The first probe exercises sequential writes within one simulator session.
+
+### Overlapping revocation checkpoint writes
+
+The follow-up probe pauses a writer after it reads the current sequence
+and lets a second writer commit before the first resumes. The previous
+write policy let an older checkpoint overwrite a newer one when the
+item already existed. When both writers started without a record, the
+second insert failed with a duplicate item.
+
+The fixture stores the sequence as the Keychain item's generic
+attribute, which it can match in the update query. The writer rereads
+the sequence if the update finds no match or the insert finds an
+existing item. It checks the signed checkpoint against the latest
+minimum before trying again. [Keychain update queries](https://developer.apple.com/documentation/security/secitemupdate(_:_:)) ·
+[Generic item attribute](https://developer.apple.com/documentation/security/ksecattrgeneric)
+
+All four write orders passed on the iOS 26.4.1 arm64 simulator. A
+stale writer was rejected when the higher sequence committed first.
+When the lower sequence committed first, the higher writer retried and
+advanced the record. Both results held for a new item and an existing
+item. All 19 tests in the simulator scheme passed.
+[iOS checkpoint tests](../../apps/ios/KeychainTests/RecoverySenderSecurityTests.swift)
+
+The probe controls the interleaving within one app-hosted test process.
+App relaunch, independent processes, physical-device behaviour and
+trust after device loss still need verification.
 
 ### Shared sender signature vector
 
