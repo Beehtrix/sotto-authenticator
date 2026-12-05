@@ -4,65 +4,116 @@ import Security
 import Testing
 
 struct RecoverySenderSecurityTests {
+    private let suite = HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly
+    private let info = Data("sotto synthetic iOS recovery sender".utf8)
+    private let framing = Data("synthetic recovery framing".utf8)
+    // The decoded entropy of the public 24-word BIP-39 fixture.
+    private let entropy = Data(repeating: 0, count: 32)
+
     @Test func opensTheBackupFromARecoveryAuthorisedSecurityFrameworkKey() throws {
-        let suite = HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly
-        let info = Data("sotto synthetic iOS recovery sender".utf8)
-        let framing = Data("synthetic recovery framing".utf8)
         let payload = Data("synthetic recovery payload".utf8)
         let recoveryKey = Curve25519.KeyAgreement.PrivateKey()
-        var sender = try HPKE.Sender(recipientKey: recoveryKey.publicKey, ciphersuite: suite, info: info)
-        let encapsulation = sender.encapsulatedKey
-        let ciphertext = try sender.seal(payload, authenticating: framing)
-
-        let (publicKeyDer, signatureDer) = try signWithDisposableKey(
-            signatureInput(encapsulation: encapsulation, ciphertext: ciphertext)
-        )
-        // Use the decoded entropy of the public 24-word BIP-39 fixture.
-        let entropy = Data(repeating: 0, count: 32)
-        let proof = try recoveryAuthority(from: entropy).signature(for: authorisationInput(publicKeyDer))
+        let backup = try sealAndSign(payload, to: recoveryKey.publicKey)
+        let proof = try recoveryAuthority(from: entropy).signature(for: authorisationInput(backup.publicKeyDer))
         let authority = try recoveryAuthority(from: entropy).publicKey
-        let publicKey = try authorisedSender(publicKeyDer, proof: proof, authority: authority)
-        let signature = try P256.Signing.ECDSASignature(derRepresentation: signatureDer)
-        try #require(publicKey.isValidSignature(
-            signature,
-            for: signatureInput(encapsulation: encapsulation, ciphertext: ciphertext)
-        ))
+        #expect(try open(backup, proof: proof, authority: authority, with: recoveryKey) == payload)
 
-        var recipient = try HPKE.Recipient(
-            privateKey: recoveryKey,
-            ciphersuite: suite,
-            info: info,
-            encapsulatedKey: encapsulation
-        )
-        #expect(try recipient.open(ciphertext, authenticating: framing) == payload)
+        var changedEncapsulation = backup
+        changedEncapsulation.encapsulation[backup.encapsulation.startIndex] ^= 1
+        #expect(throws: BackupVerificationError.invalidSignature) {
+            try open(changedEncapsulation, proof: proof, authority: authority, with: recoveryKey)
+        }
 
-        var changedEncapsulation = encapsulation
-        changedEncapsulation[changedEncapsulation.startIndex] ^= 1
-        #expect(!publicKey.isValidSignature(
-            signature,
-            for: signatureInput(encapsulation: changedEncapsulation, ciphertext: ciphertext)
-        ), "A changed encapsulation must fail signature verification.")
-
-        var changedCiphertext = ciphertext
-        changedCiphertext[changedCiphertext.startIndex] ^= 1
-        #expect(!publicKey.isValidSignature(
-            signature,
-            for: signatureInput(encapsulation: encapsulation, ciphertext: changedCiphertext)
-        ), "A changed ciphertext must fail signature verification.")
+        var changedCiphertext = backup
+        changedCiphertext.ciphertext[backup.ciphertext.startIndex] ^= 1
+        #expect(throws: BackupVerificationError.invalidSignature) {
+            try open(changedCiphertext, proof: proof, authority: authority, with: recoveryKey)
+        }
 
         let differentAuthority = try recoveryAuthority(from: Data(repeating: 0xff, count: 32)).publicKey
-        #expect(throws: SenderAuthorisationError.invalidProof) {
-            try authorisedSender(publicKeyDer, proof: proof, authority: differentAuthority)
+        #expect(throws: BackupVerificationError.invalidAuthorisation) {
+            try open(backup, proof: proof, authority: differentAuthority, with: recoveryKey)
         }
 
         let differentSenderDer = P256.Signing.PrivateKey().publicKey.derRepresentation
-        #expect(throws: SenderAuthorisationError.invalidProof) {
+        #expect(throws: BackupVerificationError.invalidAuthorisation) {
             try authorisedSender(differentSenderDer, proof: proof, authority: authority)
         }
     }
 
-    private enum SenderAuthorisationError: Error {
-        case invalidProof
+    @Test func replacingTheSigningKeyRequiresANewAuthorisation() throws {
+        let originalPayload = Data("before signing-key rotation".utf8)
+        let replacementPayload = Data("after signing-key rotation".utf8)
+        let recoveryKey = Curve25519.KeyAgreement.PrivateKey()
+        let original = try sealAndSign(originalPayload, to: recoveryKey.publicKey)
+        let replacement = try sealAndSign(replacementPayload, to: recoveryKey.publicKey)
+        let enrolmentKey = try recoveryAuthority(from: entropy)
+        let originalProof = try enrolmentKey.signature(for: authorisationInput(original.publicKeyDer))
+        let replacementProof = try enrolmentKey.signature(for: authorisationInput(replacement.publicKeyDer))
+        let authority = try recoveryAuthority(from: entropy).publicKey
+
+        let reopenedReplacement = try open(replacement, proof: replacementProof, authority: authority, with: recoveryKey)
+        #expect(reopenedReplacement == replacementPayload)
+        #expect(try open(original, proof: originalProof, authority: authority, with: recoveryKey) == originalPayload)
+        #expect(throws: BackupVerificationError.invalidAuthorisation) {
+            try open(replacement, proof: originalProof, authority: authority, with: recoveryKey)
+        }
+        #expect(throws: BackupVerificationError.invalidAuthorisation) {
+            try open(original, proof: replacementProof, authority: authority, with: recoveryKey)
+        }
+    }
+
+    private struct SignedBackup {
+        var encapsulation: Data
+        var ciphertext: Data
+        let publicKeyDer: Data
+        let signatureDer: Data
+    }
+
+    private func sealAndSign(
+        _ payload: Data,
+        to recipient: Curve25519.KeyAgreement.PublicKey
+    ) throws -> SignedBackup {
+        var sender = try HPKE.Sender(recipientKey: recipient, ciphersuite: suite, info: info)
+        let encapsulation = sender.encapsulatedKey
+        let ciphertext = try sender.seal(payload, authenticating: framing)
+        let (publicKeyDer, signatureDer) = try signWithDisposableKey(
+            signatureInput(encapsulation: encapsulation, ciphertext: ciphertext)
+        )
+        return SignedBackup(
+            encapsulation: encapsulation,
+            ciphertext: ciphertext,
+            publicKeyDer: publicKeyDer,
+            signatureDer: signatureDer
+        )
+    }
+
+    private func open(
+        _ backup: SignedBackup,
+        proof: Data,
+        authority: Curve25519.Signing.PublicKey,
+        with recipientPrivate: Curve25519.KeyAgreement.PrivateKey
+    ) throws -> Data {
+        let publicKey = try authorisedSender(backup.publicKeyDer, proof: proof, authority: authority)
+        let signature = try P256.Signing.ECDSASignature(derRepresentation: backup.signatureDer)
+        guard publicKey.isValidSignature(
+            signature,
+            for: signatureInput(encapsulation: backup.encapsulation, ciphertext: backup.ciphertext)
+        ) else {
+            throw BackupVerificationError.invalidSignature
+        }
+        var recipient = try HPKE.Recipient(
+            privateKey: recipientPrivate,
+            ciphersuite: suite,
+            info: info,
+            encapsulatedKey: backup.encapsulation
+        )
+        return try recipient.open(backup.ciphertext, authenticating: framing)
+    }
+
+    private enum BackupVerificationError: Error {
+        case invalidAuthorisation
+        case invalidSignature
     }
 
     private func recoveryAuthority(from entropy: Data) throws -> Curve25519.Signing.PrivateKey {
@@ -85,7 +136,7 @@ struct RecoverySenderSecurityTests {
         authority: Curve25519.Signing.PublicKey
     ) throws -> P256.Signing.PublicKey {
         guard authority.isValidSignature(proof, for: authorisationInput(publicKeyDer)) else {
-            throw SenderAuthorisationError.invalidProof
+            throw BackupVerificationError.invalidAuthorisation
         }
         return try P256.Signing.PublicKey(derRepresentation: publicKeyDer)
     }
