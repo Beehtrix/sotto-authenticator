@@ -484,6 +484,28 @@ created before revocation. Delivery, freshness and the policy for
 recovering archived backups still need review.
 [iOS sender test](../../apps/ios/KeychainTests/RecoverySenderSecurityTests.swift)
 
+### Revocation checkpoint rollback probe
+
+The iOS reader probe checks a recovery-authority signature over a
+test context, checkpoint sequence and revoked P-256 public points.
+The reader can also receive a trusted minimum sequence separately
+from the backup and checkpoint.
+
+A reader with no prior sequence accepts the older signed checkpoint,
+which carries no revocation. A reader that already knows a newer
+sequence rejects the older checkpoint and requires a checkpoint to
+be present. Relabelling the older checkpoint with the newer sequence
+fails signature verification. The current checkpoint still excludes
+the revoked sender and allows the replacement backup.
+
+Skipping the sequence comparison let the older checkpoint open the
+backup on the iOS 26.4.1 arm64 simulator. All 16 simulator tests passed
+after restoring the check.
+
+This test models a reader that has trusted history. How the reader
+obtains and durably retains that history, including after device loss,
+remains open. [iOS checkpoint test](../../apps/ios/KeychainTests/RecoverySenderSecurityTests.swift)
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
