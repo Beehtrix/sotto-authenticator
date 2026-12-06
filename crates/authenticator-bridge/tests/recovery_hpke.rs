@@ -15,6 +15,8 @@ const BASE_SIGNATURE_CONTEXT: &[u8] = b"sotto synthetic HPKE Base signature v1";
 const RECOVERY_AUTHORITY_CONTEXT: &[u8] =
     b"org.getsotto.sotto-authenticator/recovery-sender-authority/ed25519";
 const SENDER_AUTHORISATION_CONTEXT: &[u8] = b"sotto synthetic recovery sender authorisation v1";
+const REVOCATION_CHECKPOINT_CONTEXT: &[u8] =
+    b"sotto synthetic recovery P-256 revocation checkpoint v1";
 const SENDER_THUMBPRINT_URI_PREFIX: &str = "urn:ietf:params:oauth:jwk-thumbprint:sha-256:";
 // Node independently computed this SHA-256 JWK thumbprint for the public signing fixture.
 const TRUSTED_SENDER_URI: &str =
@@ -40,6 +42,44 @@ struct ArchivedBackupPin<'a> {
 struct AuthorisedSender {
     key: VerifyingKey,
     proof: Signature,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CheckpointError {
+    InvalidSignature,
+    StaleSequence,
+}
+
+#[derive(Clone)]
+struct SignedRevocationCheckpoint {
+    sequence: u64,
+    revoked_senders: Vec<[u8; 65]>,
+    signature: Signature,
+}
+
+impl SignedRevocationCheckpoint {
+    fn transcript(&self) -> Vec<u8> {
+        let mut transcript = REVOCATION_CHECKPOINT_CONTEXT.to_vec();
+        transcript.extend_from_slice(&self.sequence.to_be_bytes());
+        for sender in &self.revoked_senders {
+            transcript.extend_from_slice(sender);
+        }
+        transcript
+    }
+
+    fn verify(
+        &self,
+        authority: &VerifyingKey,
+        minimum_sequence: Option<u64>,
+    ) -> Result<(), CheckpointError> {
+        authority
+            .verify_strict(&self.transcript(), &self.signature)
+            .map_err(|_| CheckpointError::InvalidSignature)?;
+        if minimum_sequence.is_some_and(|minimum| self.sequence < minimum) {
+            return Err(CheckpointError::StaleSequence);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -188,6 +228,36 @@ fn published_sender_signature() -> (VerifyingKey, Signature) {
     let signer = VerifyingKey::from_bytes(&hex(&sender.public_key).try_into().unwrap()).unwrap();
     let signature = Signature::from_slice(&hex(&sender.signature)).unwrap();
     (signer, signature)
+}
+
+fn shared_revocation_checkpoint() -> (String, SignedRevocationCheckpoint) {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct RevocationVector {
+        authority_public_key: String,
+        sequence: String,
+        revoked_senders: Vec<String>,
+        signature: String,
+    }
+
+    let vector: RevocationVector = serde_json::from_str(include_str!(
+        "../../../scripts/fixtures/recovery-revocation-checkpoint.json"
+    ))
+    .unwrap();
+    let checkpoint = SignedRevocationCheckpoint {
+        sequence: vector.sequence.parse().unwrap(),
+        revoked_senders: vector
+            .revoked_senders
+            .iter()
+            .map(|point| {
+                let point: [u8; 65] = hex(point).try_into().unwrap();
+                assert_eq!(point[0], 4, "expected an uncompressed P-256 fixture point");
+                point
+            })
+            .collect(),
+        signature: Signature::from_slice(&hex(&vector.signature)).unwrap(),
+    };
+    (vector.authority_public_key, checkpoint)
 }
 
 fn sender_thumbprint(key: &VerifyingKey) -> [u8; 32] {
@@ -561,6 +631,55 @@ fn recovery_words_reproduce_the_android_p256_sender_authorisation() {
     assert_eq!(
         HEXLOWER.encode(&proof.to_bytes()),
         vector.sender_authorisation
+    );
+}
+
+#[test]
+fn verifies_the_shared_revocation_checkpoint_against_recovery_words() {
+    let (expected_authority, checkpoint) = shared_revocation_checkpoint();
+    let words = format!("{}art", "abandon ".repeat(23));
+    let authority = synthetic_sender_authority(&words).verifying_key();
+    assert_eq!(HEXLOWER.encode(authority.as_bytes()), expected_authority);
+    assert_eq!(checkpoint.verify(&authority, None), Ok(()));
+
+    let other_words = format!("{}vote", "zoo ".repeat(23));
+    let other_authority = synthetic_sender_authority(&other_words).verifying_key();
+    assert_eq!(
+        checkpoint.verify(&other_authority, None),
+        Err(CheckpointError::InvalidSignature)
+    );
+
+    let mut changed_sequence = checkpoint.clone();
+    changed_sequence.sequence -= 1;
+    let mut omitted_sender = checkpoint.clone();
+    omitted_sender.revoked_senders.pop();
+    let mut reordered_senders = checkpoint;
+    reordered_senders.revoked_senders.reverse();
+    for changed in [changed_sequence, omitted_sender, reordered_senders] {
+        assert_eq!(
+            changed.verify(&authority, None),
+            Err(CheckpointError::InvalidSignature)
+        );
+    }
+}
+
+#[test]
+fn rejects_a_signed_revocation_checkpoint_older_than_trusted_history() {
+    let (_, current) = shared_revocation_checkpoint();
+    let words = format!("{}art", "abandon ".repeat(23));
+    let authority = synthetic_sender_authority(&words);
+    let public_authority = authority.verifying_key();
+    let minimum_sequence = Some(current.sequence);
+    assert_eq!(current.verify(&public_authority, minimum_sequence), Ok(()));
+
+    let mut older = current;
+    older.sequence -= 1;
+    older.revoked_senders.clear();
+    older.signature = authority.sign(&older.transcript());
+    assert_eq!(older.verify(&public_authority, None), Ok(()));
+    assert_eq!(
+        older.verify(&public_authority, minimum_sequence),
+        Err(CheckpointError::StaleSequence)
     );
 }
 

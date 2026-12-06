@@ -580,6 +580,26 @@ swift -swift-version 6 -warnings-as-errors scripts/check-recovery-recipient.swif
 These checks cover the synthetic signed byte sequence on the host.
 Mobile persistence and the final recovery format remain open.
 
+### Rust checkpoint verification
+
+The Rust recovery tests derive the public authority from the published
+24-word BIP-39 fixture and verify the same signed checkpoint as Swift
+and Node. Different recovery words, a changed sequence, an omitted
+point and reversed point order fail signature verification.
+
+A separate test supplies the minimum sequence independently of the
+checkpoint. A checkpoint at that sequence passes. An earlier
+checkpoint with a valid signature passes without local history and
+fails once the reader knows the newer sequence. Removing the sequence
+comparison made the earlier checkpoint pass. Encoding the sequence
+in little-endian order failed the shared signature check.
+[Rust recovery tests](../../crates/authenticator-bridge/tests/recovery_hpke.rs)
+
+All 101 Rust workspace tests passed on macOS with Rust 1.100.1, with
+two child-process helpers still marked ignored. The Rust probe takes
+the minimum sequence as input. Persistence, trusted history on a
+replacement device and app relaunch still need verification.
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
