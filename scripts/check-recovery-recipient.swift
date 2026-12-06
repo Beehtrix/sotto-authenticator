@@ -308,6 +308,44 @@ private func checkAndroidKeystoreSignature() throws {
     }
 }
 
+private struct RevocationCheckpointVector: Decodable {
+    let authorityPublicKey: String
+    let sequence: String
+    let revokedSenders: [String]
+    let signature: String
+}
+
+private func checkRevocationCheckpoint() throws {
+    let url = fixtures.appendingPathComponent("recovery-revocation-checkpoint.json")
+    let vector = try JSONDecoder().decode(RevocationCheckpointVector.self, from: Data(contentsOf: url))
+    guard let sequence = UInt64(vector.sequence), sequence > 0 else {
+        preconditionFailure("Expected a positive checkpoint sequence in the fixture.")
+    }
+
+    let authority = try recoveryAuthority(from: Data(repeating: 0, count: 32))
+    precondition(authority.rawRepresentation == hexBytes(vector.authorityPublicKey), "Unexpected fixture authority.")
+    let signature = hexBytes(vector.signature)
+    let senders = try vector.revokedSenders.map { point in
+        try P256.Signing.PublicKey(x963Representation: hexBytes(point)).x963Representation
+    }
+    precondition(senders.count == 2 && senders[0] != senders[1], "Expected two distinct P-256 points.")
+
+    func verifies(_ sequence: UInt64, senders: [Data]) -> Bool {
+        var transcript = Data("sotto synthetic recovery P-256 revocation checkpoint v1".utf8)
+        withUnsafeBytes(of: sequence.bigEndian) { transcript.append(contentsOf: $0) }
+        for sender in senders {
+            transcript.append(sender)
+        }
+        return authority.isValidSignature(signature, for: transcript)
+    }
+
+    precondition(verifies(sequence, senders: senders), "The revocation checkpoint signature must verify.")
+    precondition(!verifies(sequence - 1, senders: senders), "A changed sequence must fail.")
+    precondition(!verifies(sequence, senders: [senders[0]]), "An omitted sender must fail.")
+    precondition(!verifies(sequence, senders: senders.reversed()), "Reordered senders must fail.")
+    print("Verified the revocation checkpoint and rejected changes to its sequence and sender list.")
+}
+
 private func checkPublishedVectors() throws {
     // Public RFC 9180 Appendix A.2 vectors, using the first message of each mode.
     let fixtureURL = fixtures.appendingPathComponent("hpke-x25519-chacha20.json")
@@ -358,3 +396,4 @@ private func checkPublishedVectors() throws {
 try runProbe()
 try checkPublishedVectors()
 try checkAndroidKeystoreSignature()
+try checkRevocationCheckpoint()

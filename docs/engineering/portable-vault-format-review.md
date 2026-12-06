@@ -555,6 +555,31 @@ The probe controls the interleaving within one app-hosted test process.
 App relaunch, independent processes, physical-device behaviour and
 trust after device loss still need verification.
 
+### Shared revocation checkpoint vector
+
+The signed fixture uses an Ed25519 authority derived from the public
+all-zero BIP-39 entropy. Its revoked sender list contains the point
+from the Android Keystore fixture followed by the P-256 generator.
+The signed bytes are the synthetic revocation context, one eight-byte
+big-endian sequence and the two uncompressed points in that order.
+The JSON represents the sequence as a decimal string so Node can
+parse it as a `BigInt` without rounding.
+[Checkpoint fixture](../../scripts/fixtures/recovery-revocation-checkpoint.json)
+
+CryptoKit independently derives the authority and verifies the Node
+signature. Node and CryptoKit both reject a changed sequence, an
+omitted point and reversed point order. Reversing the two points in
+the stored fixture failed the positive signature check in both
+probes. Both passed after restoring the recorded order.
+
+```sh
+node scripts/check-recovery-revocation-checkpoint.mjs
+swift -swift-version 6 -warnings-as-errors scripts/check-recovery-recipient.swift
+```
+
+These checks cover the synthetic signed byte sequence on the host.
+Mobile persistence and the final recovery format remain open.
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
