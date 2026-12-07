@@ -47,15 +47,12 @@ class MainActivity : FragmentActivity() {
         } catch (_: TotpException) {
             "Could not generate the synthetic code."
         }
-        val invalidInputOutcome = try {
+        val invalidInputOutcome = reportMalformedTotpInputCheck {
             generateTotpCode(
                 secretBase32 = byteArrayOf(0xff.toByte()),
                 unixTimeSeconds = 59L,
                 parameters = parameters,
             )
-            "Invalid synthetic input was unexpectedly accepted."
-        } catch (_: TotpException) {
-            "Invalid synthetic input was safely rejected."
         }
         setContent {
             MaterialTheme {
