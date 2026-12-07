@@ -900,8 +900,22 @@ Keeping the challenge open let the same response seed history after
 the pin was reinstated. Both regressions failed the test.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
-The fixture checks the current pin. Detecting removal and reinstatement
-that both happen before the receiver checks it still needs review.
+### Source pin reinstatement during a handoff
+
+SQLite assigns each inserted pin a generation using an
+`AUTOINCREMENT` identifier. The receiver retains that generation at
+the start of the handoff and checks it alongside the authority and
+thumbprint in the transaction that saves the checkpoint.
+
+The test removes and reinstates the same pin before the first reply.
+The old reply leaves checkpoint history empty. A fresh challenge for
+the reinstated pin can complete the handoff. Comparing only the
+authority and thumbprint, or allowing SQLite to reuse a deleted pin's
+generation, accepted the old reply and failed the test.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
+The generation is local to the host fixture database. Behaviour
+after database rollback or replacement still needs review.
 
 ### Shared sender signature vector
 
