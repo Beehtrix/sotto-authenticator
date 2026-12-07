@@ -552,8 +552,37 @@ item. All 19 tests in the simulator scheme passed.
 [iOS checkpoint tests](../../apps/ios/KeychainTests/RecoverySenderSecurityTests.swift)
 
 The probe controls the interleaving within one app-hosted test process.
-App relaunch, independent processes, physical-device behaviour and
-trust after device loss still need verification.
+Overlapping writes from independent processes, physical-device behaviour
+and trust after device loss still need verification.
+
+### Checkpoint readback after an iOS app relaunch
+
+The runner builds the existing test app and launches it twice on a
+disposable simulator. It gives the writer and reader the same test
+Keychain namespace and checks that the two phases ran under different
+process identifiers. The first launch verifies and stores sequence 2.
+The second reads that sequence from Keychain and uses it to reject
+sequence 1. The reader can open the same synthetic backup with sequence
+1 when it applies no minimum sequence.
+[iOS checkpoint tests](../../apps/ios/KeychainTests/RecoverySenderSecurityTests.swift)
+
+On an iOS 27.2 arm64 simulator, both phases passed in distinct app
+processes. Deleting the Keychain item after the writer's successful
+readback made the second launch fail because it found no sequence.
+All 19 default simulator tests passed, with the two relaunch phases
+skipped in the default suite and run separately through the runner.
+
+Build the iOS Rust framework first, then pass an installed iOS runtime
+identifier to the runner.
+
+```sh
+./scripts/build-rust-ios.sh
+xcrun simctl list runtimes
+python3 scripts/check-ios-revocation-relaunch.py com.apple.CoreSimulator.SimRuntime.iOS-27-2
+```
+
+The check covers app relaunch on the same simulator. Device restart,
+physical-device behaviour and fresh-device recovery remain open.
 
 ### Shared revocation checkpoint vector
 
@@ -635,8 +664,8 @@ with Rust 1.100.1.
 [Rust checkpoint history tests](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_history.rs)
 
 The test covers process interruption with host SQLite in rollback
-journal mode. Power loss, native app relaunch and trusted history on a
-replacement device still need verification.
+journal mode. Power loss, physical-device relaunch and trusted history
+on a replacement device still need verification.
 
 ### Shared sender signature vector
 
