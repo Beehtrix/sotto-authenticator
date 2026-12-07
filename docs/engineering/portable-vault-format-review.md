@@ -596,9 +596,32 @@ in little-endian order failed the shared signature check.
 [Rust recovery tests](../../crates/authenticator-bridge/tests/recovery_hpke.rs)
 
 All 101 Rust workspace tests passed on macOS with Rust 1.100.1, with
-two child-process helpers still marked ignored. The Rust probe takes
-the minimum sequence as input. Persistence, trusted history on a
-replacement device and app relaunch still need verification.
+two child-process helpers still marked ignored. This probe takes the
+minimum sequence as input.
+
+### Checkpoint history across host processes
+
+A test process verifies the shared checkpoint and commits its sequence
+to a temporary SQLite database under the recovery authority's public
+key. After the writer exits, the reader reopens the database, reads the
+minimum sequence for that authority and rejects an older signed
+checkpoint. A different authority has no stored sequence.
+
+The update accepts a higher verified sequence. An older or equal
+checkpoint leaves the record unchanged, and a relabelled checkpoint
+fails signature verification before the write. The fixture stores
+sequences as eight-byte big-endian values and tests ordering and
+readback through the maximum unsigned 64-bit value.
+[Rust checkpoint history tests](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_history.rs)
+
+Removing the conditional update allowed the older checkpoint to write.
+Skipping signature verification allowed the relabelled checkpoint to
+write. Both changes failed the regression tests. All 103 Rust workspace
+tests passed after restoration on macOS with Rust 1.100.1.
+
+This evidence covers a clean writer exit with host SQLite. App
+relaunch in the native clients, interrupted writes and trusted history
+on a replacement device still need verification.
 
 ### Shared sender signature vector
 

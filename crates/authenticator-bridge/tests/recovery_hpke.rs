@@ -10,6 +10,9 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
+#[path = "recovery_hpke/checkpoint_history.rs"]
+mod checkpoint_history;
+
 type RecoveryKem = X25519HkdfSha256;
 const BASE_SIGNATURE_CONTEXT: &[u8] = b"sotto synthetic HPKE Base signature v1";
 const RECOVERY_AUTHORITY_CONTEXT: &[u8] =
