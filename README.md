@@ -32,10 +32,11 @@ Production use still needs ADR 0005’s
 
 From the repository root, run the shared-core suite with the pinned toolchain in
 [`rust-toolchain.toml`](rust-toolchain.toml) (Rust 1.99.0). rustup installs that
-toolchain automatically when you run Cargo here:
+toolchain automatically when you run Cargo here. The pin does not preinstall
+iOS or Android targets; the native build scripts add those when you need them.
 
 ```sh
-cargo test -p authenticator-bridge
+cargo test --locked -p authenticator-bridge
 ```
 
 Host prerequisites for this command: rustup and a working C/C++ toolchain for
