@@ -797,8 +797,22 @@ rejection consume the request. The test failed in both cases and
 passed after restoring the receiver.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
-Pairing, request expiry, transport and recovery when no trusted source
-is available still need review.
+### Checkpoint handoff expiry
+
+The host receiver uses a local monotonic deadline. A correctly signed
+response received at the deadline clears the pending request without
+seeding SQLite history. A fresh request rejects the expired response
+and accepts its own response just before its deadline. The test
+supplies the receipt times directly.
+
+Allowing a response at the exact deadline caused the fixture to save
+the checkpoint. Keeping the expired request caused a repeat submission
+to find it still pending. Both changes failed the test.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
+The one-minute window is a test value. The product timeout, timing
+through mobile suspension, pairing, transport and recovery without a
+trusted source still need review.
 
 ### Shared sender signature vector
 

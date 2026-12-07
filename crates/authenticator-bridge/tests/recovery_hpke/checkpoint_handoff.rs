@@ -1,5 +1,7 @@
 //! Synthetic handoff from an available device with an independently trusted signing key.
 
+use std::time::{Duration, Instant};
+
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 
 use super::{
@@ -17,6 +19,7 @@ struct HandoffRequest {
 struct HandoffReceiver {
     pending: Option<HandoffRequest>,
     trusted_source: VerifyingKey,
+    expires_at: Instant,
 }
 
 struct CheckpointHandoff {
@@ -27,6 +30,7 @@ struct CheckpointHandoff {
 #[derive(Debug, PartialEq, Eq)]
 enum HandoffError {
     NoPendingRequest,
+    ExpiredRequest,
     InvalidSourceProof,
     CheckpointMismatch,
     InvalidCheckpoint(CheckpointError),
@@ -36,6 +40,7 @@ impl HandoffReceiver {
     fn start(
         authority: VerifyingKey,
         trusted_source: VerifyingKey,
+        expires_at: Instant,
     ) -> Result<Self, getrandom::Error> {
         let mut challenge = [0; 32];
         getrandom::fill(&mut challenge)?;
@@ -45,6 +50,7 @@ impl HandoffReceiver {
                 challenge,
             }),
             trusted_source,
+            expires_at,
         })
     }
 
@@ -56,9 +62,14 @@ impl HandoffReceiver {
         &mut self,
         handoff: &CheckpointHandoff,
         candidate: &SignedRevocationCheckpoint,
+        received_at: Instant,
         destination: &mut CheckpointHistory,
     ) -> Result<bool, HandoffError> {
         let request = self.request().ok_or(HandoffError::NoPendingRequest)?;
+        if received_at >= self.expires_at {
+            self.pending = None;
+            return Err(HandoffError::ExpiredRequest);
+        }
         handoff.verify(request, &self.trusted_source, candidate)?;
         let advanced = destination
             .remember(&request.authority, candidate)
@@ -128,11 +139,13 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
     let authority = signer.verifying_key();
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
     let trusted_source = source_signer.verifying_key();
+    let received_at = Instant::now();
+    let expires_at = received_at + Duration::from_secs(60);
 
     let earlier = signed_at(&current, current.sequence - 1, &signer);
     assert_eq!(origin.remember(&authority, &earlier), Ok(true));
     let (earlier_challenge, earlier_handoff) = {
-        let abandoned = HandoffReceiver::start(authority, trusted_source).unwrap();
+        let abandoned = HandoffReceiver::start(authority, trusted_source, expires_at).unwrap();
         let request = abandoned.request().unwrap();
         let handoff = CheckpointHandoff::issue(request, &origin, &source_signer).unwrap();
         (request.challenge, handoff)
@@ -140,7 +153,7 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
     assert_eq!(origin.remember(&authority, &current), Ok(true));
     drop(origin);
 
-    let mut receiver = HandoffReceiver::start(authority, trusted_source).unwrap();
+    let mut receiver = HandoffReceiver::start(authority, trusted_source, expires_at).unwrap();
     let request = receiver.request().unwrap();
     assert_ne!(request.challenge, earlier_challenge);
     let other_authority =
@@ -182,7 +195,7 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
         ),
     ] {
         assert_eq!(
-            receiver.accept(offer, candidate, &mut destination),
+            receiver.accept(offer, candidate, received_at, &mut destination),
             Err(expected_error)
         );
         assert_eq!(destination.recorded(&authority), None);
@@ -190,11 +203,11 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
     }
 
     assert_eq!(
-        receiver.accept(&handoff, &current, &mut destination),
+        receiver.accept(&handoff, &current, received_at, &mut destination),
         Ok(true)
     );
     assert_eq!(
-        receiver.accept(&handoff, &current, &mut destination),
+        receiver.accept(&handoff, &current, received_at, &mut destination),
         Err(HandoffError::NoPendingRequest)
     );
     assert!(receiver.request().is_none());
@@ -210,5 +223,57 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
     assert_eq!(
         conflict.verify_against_history(&authority, recorded),
         Err(CheckpointError::ConflictingCheckpoint)
+    );
+}
+
+#[test]
+fn expired_handoff_cannot_seed_checkpoint_history() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut origin = CheckpointHistory::open(&directory.path().join("source.sqlite"));
+    let mut destination = CheckpointHistory::open(&directory.path().join("destination.sqlite"));
+    let (_, current) = shared_revocation_checkpoint();
+    let authority = fixture_authority().verifying_key();
+    let source_signer = SigningKey::from_bytes(&[0x41; 32]);
+    let trusted_source = source_signer.verifying_key();
+    assert_eq!(origin.remember(&authority, &current), Ok(true));
+
+    let window = Duration::from_secs(60);
+    let expires_at = Instant::now() + window;
+    let mut expired = HandoffReceiver::start(authority, trusted_source, expires_at).unwrap();
+    let old_handoff =
+        CheckpointHandoff::issue(expired.request().unwrap(), &origin, &source_signer).unwrap();
+    assert_eq!(
+        expired.accept(&old_handoff, &current, expires_at, &mut destination),
+        Err(HandoffError::ExpiredRequest)
+    );
+    let retry_at = expires_at + Duration::from_nanos(1);
+    assert_eq!(
+        expired.accept(&old_handoff, &current, retry_at, &mut destination),
+        Err(HandoffError::NoPendingRequest)
+    );
+    assert!(expired.request().is_none());
+    assert_eq!(destination.recorded(&authority), None);
+
+    let retry_expires_at = retry_at + window;
+    let mut retry = HandoffReceiver::start(authority, trusted_source, retry_expires_at).unwrap();
+    assert_eq!(
+        retry.accept(&old_handoff, &current, retry_at, &mut destination),
+        Err(HandoffError::InvalidSourceProof)
+    );
+    let fresh_handoff =
+        CheckpointHandoff::issue(retry.request().unwrap(), &origin, &source_signer).unwrap();
+    let just_before_expiry = retry_expires_at - Duration::from_nanos(1);
+    assert_eq!(
+        retry.accept(
+            &fresh_handoff,
+            &current,
+            just_before_expiry,
+            &mut destination
+        ),
+        Ok(true)
+    );
+    assert_eq!(
+        destination.recorded(&authority),
+        Some(fresh_handoff.checkpoint)
     );
 }
