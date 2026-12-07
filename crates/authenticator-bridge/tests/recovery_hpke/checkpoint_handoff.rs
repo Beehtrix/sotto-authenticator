@@ -38,6 +38,20 @@ impl HandoffRequest {
     }
 }
 
+struct TrustedSourcePin {
+    authority: VerifyingKey,
+    thumbprint: [u8; 32],
+}
+
+impl TrustedSourcePin {
+    fn for_source(authority: VerifyingKey, trusted_source: &VerifyingKey) -> Self {
+        Self {
+            authority,
+            thumbprint: sender_thumbprint(trusted_source),
+        }
+    }
+}
+
 struct HandoffReceiver {
     pending: Option<HandoffRequest>,
     trusted_source: VerifyingKey,
@@ -52,6 +66,7 @@ struct CheckpointHandoff {
 #[derive(Debug)]
 enum HandoffStartError {
     MissingSourcePin,
+    SourcePinAuthorityMismatch,
     SourceKeyMismatch,
     ChallengeUnavailable,
 }
@@ -69,12 +84,15 @@ enum HandoffError {
 impl HandoffReceiver {
     fn start(
         authority: VerifyingKey,
-        trusted_source_pin: Option<[u8; 32]>,
+        trusted_source_pin: Option<&TrustedSourcePin>,
         presented_source: VerifyingKey,
         expires_at: Instant,
     ) -> Result<Self, HandoffStartError> {
         let pin = trusted_source_pin.ok_or(HandoffStartError::MissingSourcePin)?;
-        if sender_thumbprint(&presented_source) != pin {
+        if pin.authority != authority {
+            return Err(HandoffStartError::SourcePinAuthorityMismatch);
+        }
+        if sender_thumbprint(&presented_source) != pin.thumbprint {
             return Err(HandoffStartError::SourceKeyMismatch);
         }
 
@@ -230,7 +248,7 @@ fn handoff_requires_an_independent_source_pin() {
     let authority = fixture_authority().verifying_key();
     let trusted_source = SigningKey::from_bytes(&[0x41; 32]).verifying_key();
     let other_source = SigningKey::from_bytes(&[0x42; 32]).verifying_key();
-    let trusted_pin = Some(sender_thumbprint(&trusted_source));
+    let trusted_pin = TrustedSourcePin::for_source(authority, &trusted_source);
     let expires_at = Instant::now() + Duration::from_secs(60);
 
     assert!(matches!(
@@ -238,12 +256,35 @@ fn handoff_requires_an_independent_source_pin() {
         Err(HandoffStartError::MissingSourcePin)
     ));
     assert!(matches!(
-        HandoffReceiver::start(authority, trusted_pin, other_source, expires_at),
+        HandoffReceiver::start(authority, Some(&trusted_pin), other_source, expires_at),
         Err(HandoffStartError::SourceKeyMismatch)
     ));
     let receiver =
-        HandoffReceiver::start(authority, trusted_pin, trusted_source, expires_at).unwrap();
+        HandoffReceiver::start(authority, Some(&trusted_pin), trusted_source, expires_at).unwrap();
     assert!(receiver.request().is_some());
+}
+
+#[test]
+fn handoff_source_pin_belongs_to_the_requested_recovery_authority() {
+    let authority = fixture_authority().verifying_key();
+    let other_authority =
+        synthetic_sender_authority(&format!("{}vote", "zoo ".repeat(23))).verifying_key();
+    let trusted_source = SigningKey::from_bytes(&[0x41; 32]).verifying_key();
+    let trusted_pin = TrustedSourcePin::for_source(authority, &trusted_source);
+    let expires_at = Instant::now() + Duration::from_secs(60);
+
+    assert!(matches!(
+        HandoffReceiver::start(
+            other_authority,
+            Some(&trusted_pin),
+            trusted_source,
+            expires_at
+        ),
+        Err(HandoffStartError::SourcePinAuthorityMismatch)
+    ));
+    let receiver =
+        HandoffReceiver::start(authority, Some(&trusted_pin), trusted_source, expires_at).unwrap();
+    assert_eq!(receiver.request().unwrap().authority, authority);
 }
 
 #[test]
@@ -259,7 +300,7 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
     let authority = signer.verifying_key();
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
     let trusted_source = source_signer.verifying_key();
-    let trusted_pin = Some(sender_thumbprint(&trusted_source));
+    let trusted_pin = TrustedSourcePin::for_source(authority, &trusted_source);
     let received_at = Instant::now();
     let expires_at = received_at + Duration::from_secs(60);
 
@@ -267,7 +308,8 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
     assert_eq!(origin.remember(&authority, &earlier), Ok(true));
     let (earlier_challenge, earlier_handoff) = {
         let abandoned =
-            HandoffReceiver::start(authority, trusted_pin, trusted_source, expires_at).unwrap();
+            HandoffReceiver::start(authority, Some(&trusted_pin), trusted_source, expires_at)
+                .unwrap();
         let request = abandoned.request().unwrap();
         let handoff = CheckpointHandoff::issue(request, &origin, &source_signer).unwrap();
         (request.challenge, handoff)
@@ -276,7 +318,7 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
     drop(origin);
 
     let mut receiver =
-        HandoffReceiver::start(authority, trusted_pin, trusted_source, expires_at).unwrap();
+        HandoffReceiver::start(authority, Some(&trusted_pin), trusted_source, expires_at).unwrap();
     let request = receiver.request().unwrap();
     assert_ne!(request.challenge, earlier_challenge);
     let other_authority =
@@ -358,13 +400,13 @@ fn expired_handoff_cannot_seed_checkpoint_history() {
     let authority = fixture_authority().verifying_key();
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
     let trusted_source = source_signer.verifying_key();
-    let trusted_pin = Some(sender_thumbprint(&trusted_source));
+    let trusted_pin = TrustedSourcePin::for_source(authority, &trusted_source);
     assert_eq!(origin.remember(&authority, &current), Ok(true));
 
     let window = Duration::from_secs(60);
     let expires_at = Instant::now() + window;
     let mut expired =
-        HandoffReceiver::start(authority, trusted_pin, trusted_source, expires_at).unwrap();
+        HandoffReceiver::start(authority, Some(&trusted_pin), trusted_source, expires_at).unwrap();
     let old_handoff =
         CheckpointHandoff::issue(expired.request().unwrap(), &origin, &source_signer).unwrap();
     assert_eq!(
@@ -380,8 +422,13 @@ fn expired_handoff_cannot_seed_checkpoint_history() {
     assert_eq!(destination.recorded(&authority), None);
 
     let retry_expires_at = retry_at + window;
-    let mut retry =
-        HandoffReceiver::start(authority, trusted_pin, trusted_source, retry_expires_at).unwrap();
+    let mut retry = HandoffReceiver::start(
+        authority,
+        Some(&trusted_pin),
+        trusted_source,
+        retry_expires_at,
+    )
+    .unwrap();
     assert_eq!(
         retry.accept(&old_handoff, &current, retry_at, &mut destination),
         Err(HandoffError::InvalidSourceProof)
@@ -414,14 +461,14 @@ fn checkpoint_handoff_checks_transferred_bytes_before_seeding_history() {
     let authority = signer.verifying_key();
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
     let trusted_source = source_signer.verifying_key();
-    let trusted_pin = Some(sender_thumbprint(&trusted_source));
+    let trusted_pin = TrustedSourcePin::for_source(authority, &trusted_source);
     let candidate = signed_at(&current, 0x0102_0304_0506_0708, &signer);
     assert_eq!(origin.remember(&authority, &candidate), Ok(true));
 
     let received_at = Instant::now();
     let expires_at = received_at + Duration::from_secs(60);
     let mut receiver =
-        HandoffReceiver::start(authority, trusted_pin, trusted_source, expires_at).unwrap();
+        HandoffReceiver::start(authority, Some(&trusted_pin), trusted_source, expires_at).unwrap();
     let request = receiver.request().unwrap().to_bytes();
     assert!(HandoffRequest::from_bytes(&request[..request.len() - 1]).is_none());
     let mut extended_request = request.to_vec();
@@ -468,13 +515,13 @@ fn checkpoint_handoff_checks_the_signed_checkpoint_in_the_response() {
     let authority = signer.verifying_key();
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
     let trusted_source = source_signer.verifying_key();
-    let trusted_pin = Some(sender_thumbprint(&trusted_source));
+    let trusted_pin = TrustedSourcePin::for_source(authority, &trusted_source);
     assert_eq!(origin.remember(&authority, &current), Ok(true));
 
     let received_at = Instant::now();
     let expires_at = received_at + Duration::from_secs(60);
     let mut receiver =
-        HandoffReceiver::start(authority, trusted_pin, trusted_source, expires_at).unwrap();
+        HandoffReceiver::start(authority, Some(&trusted_pin), trusted_source, expires_at).unwrap();
     let request = receiver.request().unwrap().to_bytes();
     let request = HandoffRequest::from_bytes(&request).unwrap();
     let handoff = CheckpointHandoff::issue(&request, &origin, &source_signer).unwrap();
