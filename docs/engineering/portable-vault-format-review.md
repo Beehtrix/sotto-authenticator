@@ -602,6 +602,31 @@ python3 scripts/check-ios-revocation-relaunch.py \
 This checks a controlled simulator shutdown and boot. Physical-device
 restart, power loss and fresh-device recovery remain open.
 
+### Pinned checkpoint on a fresh installation
+
+The iOS probe starts with an empty Keychain namespace. The reader
+receives an expected SHA-256 digest separately from the candidate
+checkpoint. The digest covers the signed transcript, including the
+sequence and ordered revoked sender points. The recovery authority's
+signature is checked before recording the sequence.
+
+The test supplies an older signed checkpoint, a checkpoint signed by
+the same authority at the expected sequence with a different sender
+list, and the expected transcript with the wrong proof. Each leaves
+history empty. The matching checkpoint supplies a minimum for
+rejecting older checkpoints and identifies the revoked sender. The
+replacement backup still opens.
+
+Removing the digest check let the two other signed checkpoints seed
+history. All 20 default iOS simulator tests passed on iOS 27.2 arm64
+after restoring the check. The two opt-in relaunch phases were
+skipped as expected.
+[iOS checkpoint tests](../../apps/ios/KeychainTests/RecoverySenderSecurityTests.swift)
+
+The probe assumes the digest comes from a trusted source. Delivering
+a current digest after device loss and retaining the exact checkpoint
+identity beyond this initial restore still need review.
+
 ### Shared revocation checkpoint vector
 
 The signed fixture uses an Ed25519 authority derived from the public
