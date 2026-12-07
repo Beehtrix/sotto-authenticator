@@ -814,6 +814,24 @@ The one-minute window is a test value. The product timeout, timing
 through mobile suspension, pairing, transport and recovery without a
 trusted source still need review.
 
+### Checkpoint handoff byte exchange
+
+The host fixture passes a 64-byte request containing the authority
+public key and challenge. The 104-byte response carries the
+big-endian checkpoint sequence, digest and source signature. The
+receiver verifies the response against its pending request and
+trusted source key, then checks the separately supplied signed
+checkpoint before seeding SQLite history.
+
+Both readers reject truncated messages and trailing bytes. Allowing
+either reader to ignore trailing bytes failed the test. A changed
+digest still decodes, then fails signature verification and leaves
+history empty. The genuine response can be accepted afterwards.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
+The byte layout belongs to the host fixture. A production transport
+and delivery of the signed checkpoint still need review.
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
