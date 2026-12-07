@@ -869,8 +869,23 @@ Removing the authority check allowed that request and failed the test.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
 The fixture assumes the receiver already has the trusted authority
-and thumbprint together. How to establish and store that pin, and
-how to recover without a trusted source, still need review.
+and thumbprint together.
+
+### Source pin readback from SQLite
+
+The host fixture inserts the trusted thumbprint under its recovery
+authority. After reopening the database, the receiver loads that
+pin by authority and completes a handoff with the original source.
+A different authority has no pin, and a different source key for
+the recorded authority still fails the thumbprint comparison.
+
+Removing the authority filter let another authority start a handoff.
+Allowing a duplicate insert to replace the pin also failed the test.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
+The fixture stores one provisioned pin per authority. Pairing, pin
+rotation, native storage and recovery without a trusted source still
+need review.
 
 ### Shared sender signature vector
 
