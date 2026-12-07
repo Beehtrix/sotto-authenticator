@@ -55,6 +55,26 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platforms;android-37.0" \
             "build-tools;37.0.0"
+      - name: Resolve Android Gradle plugins
+        working-directory: apps/android
+        shell: bash
+        run: |
+          gradle_log="$(mktemp)"
+          trap 'rm -f -- "$gradle_log"' EXIT
+
+          # Give Maven Central time to clear a rate limit before running the test task.
+          for delay in 30 60 0; do
+            if ./gradlew -p . help --info --console=plain 2>&1 | tee "$gradle_log"; then
+              exit 0
+            else
+              status=$?
+            fi
+            if (( delay == 0 )) || ! grep -Fq '429 Too Many Requests: https://repo.maven.apache.org/maven2/' "$gradle_log"; then
+              exit "$status"
+            fi
+            echo "Maven Central rate-limited plugin resolution. Retrying in $delay seconds."
+            sleep "$delay"
+          done
       - name: Run Android JVM unit tests
         working-directory: apps/android
         run: ./gradlew -p . :app:testDebugUnitTest --info --stacktrace

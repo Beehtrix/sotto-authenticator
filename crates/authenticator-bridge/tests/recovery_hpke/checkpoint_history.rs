@@ -13,6 +13,9 @@ use super::{
     SignedRevocationCheckpoint,
 };
 
+#[path = "checkpoint_handoff.rs"]
+mod handoff;
+
 const CHILD_DATABASE: &str = "SOTTO_REVOCATION_HISTORY_CHILD_DATABASE";
 const INTERRUPTED_EXIT: i32 = 85;
 
