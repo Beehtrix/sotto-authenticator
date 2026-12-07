@@ -42,6 +42,9 @@ jobs:
     name: Android JVM unit tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      # Maven Central has repeatedly rate-limited the GitHub-hosted runners.
+      SOTTO_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2/
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -69,7 +72,7 @@ jobs:
             else
               status=$?
             fi
-            if (( delay == 0 )) || ! grep -Fq '429 Too Many Requests: https://repo.maven.apache.org/maven2/' "$gradle_log"; then
+            if (( delay == 0 )) || ! grep -Fq "429 Too Many Requests: $SOTTO_MAVEN_CENTRAL_MIRROR" "$gradle_log"; then
               exit "$status"
             fi
             echo "Maven Central rate-limited plugin resolution. Retrying in $delay seconds."

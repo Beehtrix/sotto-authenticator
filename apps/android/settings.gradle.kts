@@ -6,7 +6,11 @@ pluginManagement {
                 excludeGroupAndSubgroups("org.jetbrains.kotlin")
             }
         }
-        mavenCentral()
+        mavenCentral {
+            providers.environmentVariable("SOTTO_MAVEN_CENTRAL_MIRROR").orNull?.let {
+                url = uri(it)
+            }
+        }
         gradlePluginPortal()
     }
 }
@@ -15,7 +19,11 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
-        mavenCentral()
+        mavenCentral {
+            providers.environmentVariable("SOTTO_MAVEN_CENTRAL_MIRROR").orNull?.let {
+                url = uri(it)
+            }
+        }
     }
 }
 
