@@ -12,6 +12,7 @@ use super::{
 const HANDOFF_CONTEXT: &[u8] = b"sotto synthetic revocation checkpoint handoff v1";
 const HANDOFF_REQUEST_BYTES: usize = 32 + 32;
 const HANDOFF_RESPONSE_BYTES: usize = 8 + 32 + 64;
+const MAX_HANDOFF_REVOKED_SENDERS: u8 = 64;
 
 struct HandoffRequest {
     authority: VerifyingKey,
@@ -51,6 +52,7 @@ struct CheckpointHandoff {
 enum HandoffError {
     NoPendingRequest,
     ExpiredRequest,
+    InvalidResponse,
     InvalidSourceProof,
     CheckpointMismatch,
     InvalidCheckpoint(CheckpointError),
@@ -76,6 +78,17 @@ impl HandoffReceiver {
 
     fn request(&self) -> Option<&HandoffRequest> {
         self.pending.as_ref()
+    }
+
+    fn accept_response(
+        &mut self,
+        response: &[u8],
+        received_at: Instant,
+        destination: &mut CheckpointHistory,
+    ) -> Result<bool, HandoffError> {
+        let (handoff, checkpoint) = CheckpointHandoff::from_bytes_with_checkpoint(response)
+            .ok_or(HandoffError::InvalidResponse)?;
+        self.accept(&handoff, &checkpoint, received_at, destination)
     }
 
     fn accept(
@@ -133,6 +146,36 @@ impl CheckpointHandoff {
             },
             signature: Signature::from_bytes(signature.try_into().ok()?),
         })
+    }
+
+    fn to_bytes_with_checkpoint(&self, checkpoint: &SignedRevocationCheckpoint) -> Option<Vec<u8>> {
+        let count = u8::try_from(checkpoint.revoked_senders.len()).ok()?;
+        if count > MAX_HANDOFF_REVOKED_SENDERS || checkpoint.sequence != self.checkpoint.sequence {
+            return None;
+        }
+        let mut bytes = self.to_bytes().to_vec();
+        bytes.push(count);
+        bytes.extend_from_slice(checkpoint.revoked_senders.as_flattened());
+        bytes.extend_from_slice(&checkpoint.signature.to_bytes());
+        Some(bytes)
+    }
+
+    fn from_bytes_with_checkpoint(bytes: &[u8]) -> Option<(Self, SignedRevocationCheckpoint)> {
+        let (proof, contents) = bytes.split_first_chunk::<HANDOFF_RESPONSE_BYTES>()?;
+        let (&count, contents) = contents.split_first()?;
+        if count > MAX_HANDOFF_REVOKED_SENDERS {
+            return None;
+        }
+        let (sender_bytes, signature) = contents.split_at_checked(usize::from(count) * 65)?;
+        let signature = Signature::from_slice(signature).ok()?;
+        let (senders, _) = sender_bytes.as_chunks::<65>();
+        let handoff = Self::from_bytes(proof)?;
+        let checkpoint = SignedRevocationCheckpoint {
+            sequence: handoff.checkpoint.sequence,
+            revoked_senders: senders.to_vec(),
+            signature,
+        };
+        Some((handoff, checkpoint))
     }
 
     fn verify(
@@ -364,6 +407,74 @@ fn checkpoint_handoff_checks_transferred_bytes_before_seeding_history() {
     let handoff = CheckpointHandoff::from_bytes(&response).unwrap();
     assert_eq!(
         receiver.accept(&handoff, &candidate, received_at, &mut destination),
+        Ok(true)
+    );
+    assert_eq!(
+        destination.recorded(&authority),
+        origin.recorded(&authority)
+    );
+}
+
+#[test]
+fn checkpoint_handoff_checks_the_signed_checkpoint_in_the_response() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut origin = CheckpointHistory::open(&directory.path().join("source.sqlite"));
+    let mut destination = CheckpointHistory::open(&directory.path().join("destination.sqlite"));
+    let (_, current) = shared_revocation_checkpoint();
+    let signer = fixture_authority();
+    let authority = signer.verifying_key();
+    let source_signer = SigningKey::from_bytes(&[0x41; 32]);
+    assert_eq!(origin.remember(&authority, &current), Ok(true));
+
+    let received_at = Instant::now();
+    let expires_at = received_at + Duration::from_secs(60);
+    let mut receiver =
+        HandoffReceiver::start(authority, source_signer.verifying_key(), expires_at).unwrap();
+    let request = receiver.request().unwrap().to_bytes();
+    let request = HandoffRequest::from_bytes(&request).unwrap();
+    let handoff = CheckpointHandoff::issue(&request, &origin, &source_signer).unwrap();
+    let response = handoff.to_bytes_with_checkpoint(&current).unwrap();
+
+    let over_limit = MAX_HANDOFF_REVOKED_SENDERS + 1;
+    let mut oversized_checkpoint = current.clone();
+    oversized_checkpoint
+        .revoked_senders
+        .resize(usize::from(over_limit), current.revoked_senders[0]);
+    assert!(handoff
+        .to_bytes_with_checkpoint(&oversized_checkpoint)
+        .is_none());
+    let mut oversized = handoff.to_bytes().to_vec();
+    oversized.push(over_limit);
+    oversized.extend_from_slice(oversized_checkpoint.revoked_senders.as_flattened());
+    oversized.extend_from_slice(&oversized_checkpoint.signature.to_bytes());
+    let mut extended = response.clone();
+    extended.push(0);
+    for malformed in [&response[..response.len() - 1], &extended, &oversized] {
+        assert_eq!(
+            receiver.accept_response(malformed, received_at, &mut destination),
+            Err(HandoffError::InvalidResponse)
+        );
+    }
+
+    let mut substituted = current.clone();
+    substituted.revoked_senders.pop();
+    let invalid_signature = handoff.to_bytes_with_checkpoint(&substituted).unwrap();
+    assert_eq!(
+        receiver.accept_response(&invalid_signature, received_at, &mut destination),
+        Err(HandoffError::InvalidCheckpoint(
+            CheckpointError::InvalidSignature
+        ))
+    );
+    substituted.signature = signer.sign(&substituted.transcript());
+    let mismatched = handoff.to_bytes_with_checkpoint(&substituted).unwrap();
+    assert_eq!(
+        receiver.accept_response(&mismatched, received_at, &mut destination),
+        Err(HandoffError::CheckpointMismatch)
+    );
+    assert_eq!(destination.recorded(&authority), None);
+
+    assert_eq!(
+        receiver.accept_response(&response, received_at, &mut destination),
         Ok(true)
     );
     assert_eq!(
