@@ -180,6 +180,63 @@ struct RecoverySenderSecurityTests {
         }
     }
 
+    @Test func freshHistoryRequiresThePinnedSignedCheckpoint() throws {
+        let enrolment = try recoveryAuthority(from: entropy)
+        let authority = enrolment.publicKey
+        let recipient = Curve25519.KeyAgreement.PrivateKey()
+        let oldPayload = Data("synthetic backup from the original sender".utf8)
+        let replacementPayload = Data("synthetic backup from the replacement sender".utf8)
+        let original = try sealAndSign(oldPayload, to: recipient.publicKey)
+        let replacement = try sealAndSign(replacementPayload, to: recipient.publicKey)
+        let originalProof = try enrolment.signature(for: authorisationInput(original.publicKeyDer))
+        let replacementProof = try enrolment.signature(for: authorisationInput(replacement.publicKeyDer))
+        let revokedSender = try P256.Signing.PublicKey(derRepresentation: original.publicKeyDer)
+        let older = try signedCheckpoint(sequence: 1, revokedSenders: [], authority: enrolment)
+        let current = try signedCheckpoint(sequence: 2, revokedSenders: [revokedSender], authority: enrolment)
+        let differentAtSameSequence = try signedCheckpoint(sequence: 2, revokedSenders: [], authority: enrolment)
+        let trustedDigest = checkpointDigest(current)
+        let namespace = "dev.getsotto.test.revocation-bootstrap.\(UUID().uuidString)"
+        let history = CheckpointHistory(namespace: namespace, authority: authority)
+        defer { SecItemDelete(history.query as CFDictionary) }
+
+        #expect(try history.minimumSequence() == nil)
+        for candidate in [older, differentAtSameSequence] {
+            #expect(throws: BackupVerificationError.checkpointDigestMismatch) {
+                try rememberPinnedCheckpoint(candidate, matching: trustedDigest, in: history)
+            }
+            #expect(try history.minimumSequence() == nil)
+        }
+
+        let wrongProof = RevocationCheckpoint(
+            sequence: current.sequence, revokedSenders: current.revokedSenders, proof: older.proof
+        )
+        #expect(throws: BackupVerificationError.invalidRevocation) {
+            try rememberPinnedCheckpoint(wrongProof, matching: trustedDigest, in: history)
+        }
+        #expect(try history.minimumSequence() == nil)
+
+        try rememberPinnedCheckpoint(current, matching: trustedDigest, in: history)
+        let minimum = try history.minimumSequence()
+        try #require(minimum == current.sequence)
+        #expect(throws: BackupVerificationError.staleRevocation) {
+            try open(
+                original, proof: originalProof, authority: authority, revocation: older,
+                minimumRevocationSequence: minimum, with: recipient
+            )
+        }
+        #expect(throws: BackupVerificationError.revokedSender) {
+            try open(
+                original, proof: originalProof, authority: authority, revocation: current,
+                minimumRevocationSequence: minimum, with: recipient
+            )
+        }
+        let reopened = try open(
+            replacement, proof: replacementProof, authority: authority, revocation: current,
+            minimumRevocationSequence: minimum, with: recipient
+        )
+        #expect(reopened == replacementPayload)
+    }
+
     @Test(arguments: [false, true])
     func keychainRejectsALowerCheckpointAfterAnInterleavedWrite(startsWithHistory: Bool) throws {
         let enrolment = try recoveryAuthority(from: entropy)
@@ -367,6 +424,22 @@ struct RecoverySenderSecurityTests {
         }
     }
 
+    private func rememberPinnedCheckpoint(
+        _ checkpoint: RevocationCheckpoint,
+        matching trustedDigest: SHA256.Digest,
+        in history: CheckpointHistory
+    ) throws {
+        // The signed sequence alone cannot distinguish two checkpoints with different revoked senders.
+        guard checkpointDigest(checkpoint) == trustedDigest else {
+            throw BackupVerificationError.checkpointDigestMismatch
+        }
+        try remember(checkpoint, in: history)
+    }
+
+    private func checkpointDigest(_ checkpoint: RevocationCheckpoint) -> SHA256.Digest {
+        SHA256.hash(data: revocationInput(sequence: checkpoint.sequence, revokedSenders: checkpoint.revokedSenders))
+    }
+
     private func sealAndSign(
         _ payload: Data,
         to recipient: Curve25519.KeyAgreement.PublicKey
@@ -436,6 +509,7 @@ struct RecoverySenderSecurityTests {
     private enum BackupVerificationError: Error {
         case invalidAuthorisation
         case invalidRevocation
+        case checkpointDigestMismatch
         case missingRevocation
         case staleRevocation
         case revokedSender
