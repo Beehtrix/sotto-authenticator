@@ -1,6 +1,9 @@
 //! Host SQLite fixture for retaining a verified revocation sequence across processes.
 
-use std::{path::Path, process::Command};
+use std::{
+    path::Path,
+    process::{Command, Output},
+};
 
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -11,6 +14,7 @@ use super::{
 };
 
 const CHILD_DATABASE: &str = "SOTTO_REVOCATION_HISTORY_CHILD_DATABASE";
+const INTERRUPTED_EXIT: i32 = 85;
 
 struct CheckpointHistory(Connection);
 
@@ -74,19 +78,19 @@ fn signed_at(
     revised
 }
 
+fn run_writer(test: &str, path: &Path) -> Output {
+    Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", test])
+        .env(CHILD_DATABASE, path)
+        .output()
+        .unwrap()
+}
+
 #[test]
 fn committed_checkpoint_history_survives_the_writer_process() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("revocation.sqlite");
-    let writer = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--ignored",
-            "--exact",
-            "checkpoint_history::commit_checkpoint_in_child",
-        ])
-        .env(CHILD_DATABASE, &path)
-        .output()
-        .unwrap();
+    let writer = run_writer("checkpoint_history::commit_checkpoint_in_child", &path);
     assert!(
         writer.status.success(),
         "{}\n{}",
@@ -130,6 +134,72 @@ fn commit_checkpoint_in_child() {
     let (_, checkpoint) = shared_revocation_checkpoint();
     let authority = fixture_authority().verifying_key();
     assert_eq!(history.remember(&authority, &checkpoint), Ok(true));
+}
+
+#[test]
+fn interrupted_checkpoint_update_preserves_the_committed_minimum_until_retry() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("revocation.sqlite");
+    let (_, committed) = shared_revocation_checkpoint();
+    let signer = fixture_authority();
+    let authority = signer.verifying_key();
+    let history = CheckpointHistory::open(&path);
+    history
+        .0
+        .execute_batch("PRAGMA journal_mode = DELETE")
+        .unwrap();
+    assert_eq!(history.remember(&authority, &committed), Ok(true));
+    drop(history);
+
+    let writer = run_writer("checkpoint_history::interrupt_checkpoint_writer", &path);
+    assert_eq!(
+        writer.status.code(),
+        Some(INTERRUPTED_EXIT),
+        "{}\n{}",
+        String::from_utf8_lossy(&writer.stdout),
+        String::from_utf8_lossy(&writer.stderr)
+    );
+    let journal_exists = path.with_extension("sqlite-journal").is_file();
+
+    let history = CheckpointHistory::open(&path);
+    let minimum = history.minimum_sequence(&authority);
+    assert_eq!(minimum, Some(committed.sequence));
+    assert!(
+        journal_exists,
+        "the interrupted update must leave a rollback journal"
+    );
+    assert_eq!(committed.verify(&authority, minimum), Ok(()));
+
+    let retry = signed_at(&committed, committed.sequence + 1, &signer);
+    assert_eq!(history.remember(&authority, &retry), Ok(true));
+    drop(history);
+
+    let reopened = CheckpointHistory::open(&path);
+    let minimum = reopened.minimum_sequence(&authority);
+    assert_eq!(minimum, Some(retry.sequence));
+    assert_eq!(retry.verify(&authority, minimum), Ok(()));
+    assert_eq!(
+        committed.verify(&authority, minimum),
+        Err(CheckpointError::StaleSequence)
+    );
+}
+
+#[test]
+#[ignore = "child process for the interrupted checkpoint update test"]
+fn interrupt_checkpoint_writer() {
+    let path = std::env::var_os(CHILD_DATABASE).expect("fixture database path");
+    let history = CheckpointHistory::open(Path::new(&path));
+    let (_, committed) = shared_revocation_checkpoint();
+    let signer = fixture_authority();
+    let authority = signer.verifying_key();
+    let pending = signed_at(&committed, committed.sequence + 1, &signer);
+
+    history.0.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert_eq!(history.remember(&authority, &pending), Ok(true));
+    assert_eq!(history.minimum_sequence(&authority), Some(pending.sequence));
+    history.0.cache_flush().unwrap();
+    // Exit after flushing dirty pages so reopening must recover the previous checkpoint.
+    std::process::exit(INTERRUPTED_EXIT);
 }
 
 #[test]

@@ -619,9 +619,24 @@ Skipping signature verification allowed the relabelled checkpoint to
 write. Both changes failed the regression tests. All 103 Rust workspace
 tests passed after restoration on macOS with Rust 1.100.1.
 
-This evidence covers a clean writer exit with host SQLite. App
-relaunch in the native clients, interrupted writes and trusted history
-on a replacement device still need verification.
+### Interrupted checkpoint update
+
+The SQLite test starts with a committed checkpoint. A separate writer
+stages a newer verified sequence in a transaction, flushes dirty pages
+and exits before commit. The reader finds a rollback journal before
+reopening the database and recovers the last committed sequence.
+Retrying the update advances the minimum, and a subsequent reader
+rejects the previously accepted checkpoint.
+
+Committing in the child before exit made the reader recover the newer
+sequence and failed the assertion for the previous minimum. All 104
+Rust workspace tests passed after restoring the interruption on macOS
+with Rust 1.100.1.
+[Rust checkpoint history tests](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_history.rs)
+
+The test covers process interruption with host SQLite in rollback
+journal mode. Power loss, native app relaunch and trusted history on a
+replacement device still need verification.
 
 ### Shared sender signature vector
 
