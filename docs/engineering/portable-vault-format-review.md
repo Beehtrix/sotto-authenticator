@@ -624,8 +624,33 @@ skipped as expected.
 [iOS checkpoint tests](../../apps/ios/KeychainTests/RecoverySenderSecurityTests.swift)
 
 The probe assumes the digest comes from a trusted source. Delivering
-a current digest after device loss and retaining the exact checkpoint
-identity beyond this initial restore still need review.
+a current digest after device loss still needs review.
+
+### Checkpoint identity for later iOS restores
+
+The follow-up fixture stores the verified sequence and the digest of
+its signed transcript together in Keychain. An update compares the
+entire record it read before replacing it. The reader can reopen the
+local history and require the retained digest when a checkpoint has
+the same sequence. An older checkpoint still fails the sequence
+check, and a higher verified checkpoint can advance history.
+
+The existing fresh-recovery test supplies a second valid checkpoint
+with the same sequence and a different sender list after recording
+the pinned checkpoint. A later write and restore both reject the
+conflict, and the original record stays intact.
+
+Removing the digest comparison for matching sequences let the
+conflicting checkpoint replace the stored record and allowed the
+synthetic backup to open. After restoration, all 20 default iOS
+simulator tests passed. The opt-in iOS 27.2 arm64 restart probe
+recovered the record in a new app process, rejected a conflict and
+opened the backup with the matching checkpoint.
+[iOS checkpoint tests](../../apps/ios/KeychainTests/RecoverySenderSecurityTests.swift)
+
+The record layout is confined to disposable test Keychain items.
+Physical-device behaviour and trusted delivery after device loss
+still need verification.
 
 ### Shared revocation checkpoint vector
 

@@ -84,7 +84,7 @@ struct RecoverySenderSecurityTests {
         }
         let openedReplacement = try open(
             replacement, proof: replacementProof, authority: authority,
-            revocation: revocation, minimumRevocationSequence: 2, with: recoveryKey
+            revocation: revocation, requiredCheckpoint: .minimumSequence(2), with: recoveryKey
         )
         #expect(openedReplacement == replacementPayload)
 
@@ -114,26 +114,26 @@ struct RecoverySenderSecurityTests {
         #expect(throws: BackupVerificationError.staleRevocation) {
             try open(
                 backup, proof: proof, authority: authority, revocation: older,
-                minimumRevocationSequence: oldestAcceptedSequence, with: recoveryKey
+                requiredCheckpoint: .minimumSequence(oldestAcceptedSequence), with: recoveryKey
             )
         }
         #expect(throws: BackupVerificationError.missingRevocation) {
             try open(
                 backup, proof: proof, authority: authority,
-                minimumRevocationSequence: oldestAcceptedSequence, with: recoveryKey
+                requiredCheckpoint: .minimumSequence(oldestAcceptedSequence), with: recoveryKey
             )
         }
         let relabelled = RevocationCheckpoint(sequence: 2, revokedSenders: [], proof: older.proof)
         #expect(throws: BackupVerificationError.invalidRevocation) {
             try open(
                 backup, proof: proof, authority: authority, revocation: relabelled,
-                minimumRevocationSequence: oldestAcceptedSequence, with: recoveryKey
+                requiredCheckpoint: .minimumSequence(oldestAcceptedSequence), with: recoveryKey
             )
         }
         #expect(throws: BackupVerificationError.revokedSender) {
             try open(
                 backup, proof: proof, authority: authority, revocation: current,
-                minimumRevocationSequence: oldestAcceptedSequence, with: recoveryKey
+                requiredCheckpoint: .minimumSequence(oldestAcceptedSequence), with: recoveryKey
             )
         }
     }
@@ -170,12 +170,13 @@ struct RecoverySenderSecurityTests {
         let otherAuthority = try recoveryAuthority(from: Data(repeating: 0xff, count: 32)).publicKey
         #expect(try CheckpointHistory(namespace: namespace, authority: otherAuthority).minimumSequence() == nil)
 
-        let storedSequence = try reopened.minimumSequence()
-        let minimumSequence = try #require(storedSequence)
+        let stored = try reopened.read()
+        let recorded = try #require(stored)
+        #expect(recorded.digest == Data(checkpointDigest(current)))
         #expect(throws: BackupVerificationError.staleRevocation) {
             try open(
                 backup, proof: proof, authority: authority, revocation: older,
-                minimumRevocationSequence: minimumSequence, with: recipient
+                requiredCheckpoint: .recorded(recorded), with: recipient
             )
         }
     }
@@ -216,23 +217,38 @@ struct RecoverySenderSecurityTests {
         #expect(try history.minimumSequence() == nil)
 
         try rememberPinnedCheckpoint(current, matching: trustedDigest, in: history)
-        let minimum = try history.minimumSequence()
-        try #require(minimum == current.sequence)
+        let reopenedHistory = CheckpointHistory(namespace: namespace, authority: authority)
+        let stored = try reopenedHistory.read()
+        let recorded = try #require(stored)
+        #expect(recorded.sequence == current.sequence)
+        #expect(recorded.digest == Data(trustedDigest))
+
+        try remember(current, in: reopenedHistory)
+        #expect(throws: BackupVerificationError.conflictingRevocation) {
+            try remember(differentAtSameSequence, in: reopenedHistory)
+        }
+        #expect(try reopenedHistory.read() == recorded)
+        #expect(throws: BackupVerificationError.conflictingRevocation) {
+            try open(
+                original, proof: originalProof, authority: authority, revocation: differentAtSameSequence,
+                requiredCheckpoint: .recorded(recorded), with: recipient
+            )
+        }
         #expect(throws: BackupVerificationError.staleRevocation) {
             try open(
                 original, proof: originalProof, authority: authority, revocation: older,
-                minimumRevocationSequence: minimum, with: recipient
+                requiredCheckpoint: .recorded(recorded), with: recipient
             )
         }
         #expect(throws: BackupVerificationError.revokedSender) {
             try open(
                 original, proof: originalProof, authority: authority, revocation: current,
-                minimumRevocationSequence: minimum, with: recipient
+                requiredCheckpoint: .recorded(recorded), with: recipient
             )
         }
         let reopened = try open(
             replacement, proof: replacementProof, authority: authority, revocation: current,
-            minimumRevocationSequence: minimum, with: recipient
+            requiredCheckpoint: .recorded(recorded), with: recipient
         )
         #expect(reopened == replacementPayload)
     }
@@ -310,9 +326,9 @@ struct RecoverySenderSecurityTests {
         let history = try relaunchHistory(authority: authority)
         defer { SecItemDelete(history.query as CFDictionary) }
 
-        let storedSequence = try history.minimumSequence()
-        let minimumSequence = try #require(storedSequence)
-        #expect(minimumSequence == 2)
+        let stored = try history.read()
+        let recorded = try #require(stored)
+        #expect(recorded.sequence == 2)
 
         let payload = Data("synthetic backup for relaunch".utf8)
         let recipient = Curve25519.KeyAgreement.PrivateKey()
@@ -323,9 +339,22 @@ struct RecoverySenderSecurityTests {
         #expect(throws: BackupVerificationError.staleRevocation) {
             try open(
                 backup, proof: proof, authority: authority, revocation: older,
-                minimumRevocationSequence: minimumSequence, with: recipient
+                requiredCheckpoint: .recorded(recorded), with: recipient
             )
         }
+        let sender = try P256.Signing.PublicKey(derRepresentation: backup.publicKeyDer)
+        let conflict = try signedCheckpoint(sequence: 2, revokedSenders: [sender], authority: enrolment)
+        #expect(throws: BackupVerificationError.conflictingRevocation) {
+            try open(
+                backup, proof: proof, authority: authority, revocation: conflict,
+                requiredCheckpoint: .recorded(recorded), with: recipient
+            )
+        }
+        let current = try signedCheckpoint(sequence: 2, revokedSenders: [], authority: enrolment)
+        #expect(try open(
+            backup, proof: proof, authority: authority, revocation: current,
+            requiredCheckpoint: .recorded(recorded), with: recipient
+        ) == payload)
         print("Sotto revocation relaunch \(#function) pid=\(ProcessInfo.processInfo.processIdentifier)")
     }
 
@@ -347,6 +376,27 @@ struct RecoverySenderSecurityTests {
         let proof: Data
     }
 
+    private struct CheckpointIdentity: Equatable {
+        let sequence: UInt64
+        let digest: Data
+
+        var encoded: Data {
+            withUnsafeBytes(of: sequence.bigEndian) { Data($0) } + digest
+        }
+    }
+
+    private enum RequiredCheckpoint {
+        case minimumSequence(UInt64)
+        case recorded(CheckpointIdentity)
+
+        var sequence: UInt64 {
+            switch self {
+            case .minimumSequence(let sequence): return sequence
+            case .recorded(let identity): return identity.sequence
+            }
+        }
+    }
+
     private struct CheckpointHistory {
         let namespace: String
         let authority: Curve25519.Signing.PublicKey
@@ -361,6 +411,10 @@ struct RecoverySenderSecurityTests {
         }
 
         func minimumSequence() throws -> UInt64? {
+            try read()?.sequence
+        }
+
+        func read() throws -> CheckpointIdentity? {
             var lookup = query
             lookup[kSecReturnAttributes as String] = true
             lookup[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -372,16 +426,18 @@ struct RecoverySenderSecurityTests {
             try #require(status == errSecSuccess)
             let attributes = try #require(result as? [String: Any])
             let data = try #require(attributes[kSecAttrGeneric as String] as? Data)
-            try #require(data.count == MemoryLayout<UInt64>.size)
-            return data.withUnsafeBytes { UInt64(bigEndian: $0.loadUnaligned(as: UInt64.self)) }
+            let sequenceByteCount = MemoryLayout<UInt64>.size
+            try #require(data.count == sequenceByteCount + SHA256.Digest.byteCount)
+            let sequence = data.withUnsafeBytes { UInt64(bigEndian: $0.loadUnaligned(as: UInt64.self)) }
+            return CheckpointIdentity(sequence: sequence, digest: Data(data.dropFirst(sequenceByteCount)))
         }
 
-        func write(_ sequence: UInt64, ifSequenceIs previous: UInt64?) throws -> Bool {
-            let value = sequenceBytes(sequence)
+        func write(_ identity: CheckpointIdentity, replacing previous: CheckpointIdentity?) throws -> Bool {
+            let value = identity.encoded
             var item = query
             if let previous {
-                // Match the sequence this writer read so it cannot overwrite a newer checkpoint.
-                item[kSecAttrGeneric as String] = sequenceBytes(previous)
+                // Match the full record so the update only replaces the checkpoint this writer read.
+                item[kSecAttrGeneric as String] = previous.encoded
                 let update = [kSecAttrGeneric as String: value]
                 let status = SecItemUpdate(item as CFDictionary, update as CFDictionary)
                 if status == errSecItemNotFound {
@@ -400,10 +456,6 @@ struct RecoverySenderSecurityTests {
             }
             return true
         }
-
-        private func sequenceBytes(_ sequence: UInt64) -> Data {
-            withUnsafeBytes(of: sequence.bigEndian) { Data($0) }
-        }
     }
 
     private func remember(
@@ -412,13 +464,15 @@ struct RecoverySenderSecurityTests {
         beforeWrite: (UInt64?) throws -> Void = { _ in }
     ) throws {
         while true {
-            let previous = try history.minimumSequence()
-            try verifyCheckpoint(checkpoint, authority: history.authority, minimumSequence: previous)
-            if checkpoint.sequence == previous {
+            let previous = try history.read()
+            let verified = try verifyCheckpoint(
+                checkpoint, authority: history.authority, required: previous.map { .recorded($0) }
+            )
+            if verified == previous {
                 return
             }
-            try beforeWrite(previous)
-            if try history.write(checkpoint.sequence, ifSequenceIs: previous) {
+            try beforeWrite(previous?.sequence)
+            if try history.write(verified, replacing: previous) {
                 return
             }
         }
@@ -463,17 +517,17 @@ struct RecoverySenderSecurityTests {
         proof: Data,
         authority: Curve25519.Signing.PublicKey,
         revocation: RevocationCheckpoint? = nil,
-        minimumRevocationSequence: UInt64? = nil,
+        requiredCheckpoint: RequiredCheckpoint? = nil,
         with recipientPrivate: Curve25519.KeyAgreement.PrivateKey
     ) throws -> Data {
         let publicKey = try authorisedSender(backup.publicKeyDer, proof: proof, authority: authority)
         if let revocation {
-            try verifyCheckpoint(revocation, authority: authority, minimumSequence: minimumRevocationSequence)
+            _ = try verifyCheckpoint(revocation, authority: authority, required: requiredCheckpoint)
             let senderPoint = publicKey.x963Representation
             if revocation.revokedSenders.contains(where: { $0.x963Representation == senderPoint }) {
                 throw BackupVerificationError.revokedSender
             }
-        } else if minimumRevocationSequence != nil {
+        } else if requiredCheckpoint != nil {
             throw BackupVerificationError.missingRevocation
         }
         let signature = try P256.Signing.ECDSASignature(derRepresentation: backup.signatureDer)
@@ -495,15 +549,22 @@ struct RecoverySenderSecurityTests {
     private func verifyCheckpoint(
         _ checkpoint: RevocationCheckpoint,
         authority: Curve25519.Signing.PublicKey,
-        minimumSequence: UInt64?
-    ) throws {
+        required: RequiredCheckpoint?
+    ) throws -> CheckpointIdentity {
         let input = revocationInput(sequence: checkpoint.sequence, revokedSenders: checkpoint.revokedSenders)
         guard authority.isValidSignature(checkpoint.proof, for: input) else {
             throw BackupVerificationError.invalidRevocation
         }
-        if let minimumSequence, checkpoint.sequence < minimumSequence {
-            throw BackupVerificationError.staleRevocation
+        let identity = CheckpointIdentity(sequence: checkpoint.sequence, digest: Data(SHA256.hash(data: input)))
+        if let required {
+            guard identity.sequence >= required.sequence else {
+                throw BackupVerificationError.staleRevocation
+            }
+            if case .recorded(let previous) = required, identity.sequence == previous.sequence, identity != previous {
+                throw BackupVerificationError.conflictingRevocation
+            }
         }
+        return identity
     }
 
     private enum BackupVerificationError: Error {
@@ -512,6 +573,7 @@ struct RecoverySenderSecurityTests {
         case checkpointDigestMismatch
         case missingRevocation
         case staleRevocation
+        case conflictingRevocation
         case revokedSender
         case invalidSignature
     }
