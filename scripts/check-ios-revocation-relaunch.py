@@ -53,6 +53,10 @@ def run_phase(test_run, destination, test):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runtime", help="iOS runtime identifier from xcrun simctl list runtimes")
+    parser.add_argument(
+        "--restart-simulator", action="store_true",
+        help="shut down the simulator and wait for it to boot before reading Keychain",
+    )
     args = parser.parse_args()
     if not (REPO / "build/ios/AuthenticatorCore.xcframework").is_dir():
         parser.error("Build AuthenticatorCore first with scripts/build-rust-ios.sh.")
@@ -62,6 +66,7 @@ def main():
         text=True,
     ).strip()
     destination = f"platform=iOS Simulator,id={device}"
+    boot = ["xcrun", "simctl", "bootstatus", device, "-b"]
     try:
         with TemporaryDirectory(prefix="sotto-revocation-relaunch-") as work:
             subprocess.run(
@@ -74,7 +79,14 @@ def main():
                 cwd=REPO, check=True,
             )
             test_run = configure_test_run(Path(work) / "Build/Products")
+            if args.restart_simulator:
+                # A simulator started by Xcode may shut down as soon as the writer test finishes.
+                subprocess.run(boot, check=True)
             writer = run_phase(test_run, destination, "writesCheckpointBeforeAppRelaunch")
+            if args.restart_simulator:
+                subprocess.run(["xcrun", "simctl", "shutdown", device], check=True)
+                subprocess.run(boot, check=True)
+                print("The simulator restarted before checkpoint readback.", flush=True)
             reader = run_phase(test_run, destination, "readsCheckpointAfterAppRelaunch")
             if writer == reader:
                 raise SystemExit("The checkpoint writer and reader ran in the same app process.")
