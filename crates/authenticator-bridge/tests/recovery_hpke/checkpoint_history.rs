@@ -30,6 +30,10 @@ impl CheckpointHistory {
                      authority BLOB NOT NULL PRIMARY KEY CHECK (length(authority) = 32),
                      sequence BLOB NOT NULL CHECK (length(sequence) = 8),
                      digest BLOB NOT NULL CHECK (length(digest) = 32)
+                 ) STRICT;
+                 CREATE TABLE IF NOT EXISTS trusted_handoff_sources (
+                     authority BLOB NOT NULL PRIMARY KEY CHECK (length(authority) = 32),
+                     thumbprint BLOB NOT NULL CHECK (length(thumbprint) = 32)
                  ) STRICT;",
             )
             .unwrap();
