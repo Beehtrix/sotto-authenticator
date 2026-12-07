@@ -829,8 +829,26 @@ digest still decodes, then fails signature verification and leaves
 history empty. The genuine response can be accepted afterwards.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
-The byte layout belongs to the host fixture. A production transport
-and delivery of the signed checkpoint still need review.
+### Signed checkpoint in a handoff response
+
+The host fixture can now append the revoked sender count, sender
+keys and recovery authority signature to the 104-byte handoff proof.
+The response carries the checkpoint sequence once, in the proof.
+The receiver enforces the fixture's 64-sender limit before allocating
+the list and requires the complete authority signature at the end.
+It verifies both signatures and checks that the signed checkpoint
+matches the digest in the proof before committing history.
+
+A truncated, extended or oversized response leaves history empty.
+The receiver also rejects an invalid authority signature and a
+correctly signed checkpoint with a different digest. Removing the
+count limit let an oversized list reach signature verification.
+Removing the digest comparison let the substituted checkpoint seed
+history. Both changes failed the regression test.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
+The layout and sender limit belong to the host fixture. Production
+transport and its limits still need review.
 
 ### Shared sender signature vector
 
