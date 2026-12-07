@@ -231,6 +231,52 @@ struct RecoverySenderSecurityTests {
         #expect(try history.minimumSequence() == 3)
     }
 
+    private static var relaunchRun: String? {
+        ProcessInfo.processInfo.environment["SOTTO_REVOCATION_RELAUNCH_RUN"]
+    }
+
+    @Test(.enabled(if: RecoverySenderSecurityTests.relaunchRun != nil))
+    func writesCheckpointBeforeAppRelaunch() throws {
+        let enrolment = try recoveryAuthority(from: entropy)
+        let history = try relaunchHistory(authority: enrolment.publicKey)
+        #expect(try history.minimumSequence() == nil)
+        let checkpoint = try signedCheckpoint(sequence: 2, revokedSenders: [], authority: enrolment)
+        try remember(checkpoint, in: history)
+        #expect(try history.minimumSequence() == 2)
+        print("Sotto revocation relaunch \(#function) pid=\(ProcessInfo.processInfo.processIdentifier)")
+    }
+
+    @Test(.enabled(if: RecoverySenderSecurityTests.relaunchRun != nil))
+    func readsCheckpointAfterAppRelaunch() throws {
+        let enrolment = try recoveryAuthority(from: entropy)
+        let authority = enrolment.publicKey
+        let history = try relaunchHistory(authority: authority)
+        defer { SecItemDelete(history.query as CFDictionary) }
+
+        let storedSequence = try history.minimumSequence()
+        let minimumSequence = try #require(storedSequence)
+        #expect(minimumSequence == 2)
+
+        let payload = Data("synthetic backup for relaunch".utf8)
+        let recipient = Curve25519.KeyAgreement.PrivateKey()
+        let backup = try sealAndSign(payload, to: recipient.publicKey)
+        let proof = try enrolment.signature(for: authorisationInput(backup.publicKeyDer))
+        let older = try signedCheckpoint(sequence: 1, revokedSenders: [], authority: enrolment)
+        #expect(try open(backup, proof: proof, authority: authority, revocation: older, with: recipient) == payload)
+        #expect(throws: BackupVerificationError.staleRevocation) {
+            try open(
+                backup, proof: proof, authority: authority, revocation: older,
+                minimumRevocationSequence: minimumSequence, with: recipient
+            )
+        }
+        print("Sotto revocation relaunch \(#function) pid=\(ProcessInfo.processInfo.processIdentifier)")
+    }
+
+    private func relaunchHistory(authority: Curve25519.Signing.PublicKey) throws -> CheckpointHistory {
+        let run = try #require(Self.relaunchRun)
+        return CheckpointHistory(namespace: "dev.getsotto.test.revocation-relaunch.\(run)", authority: authority)
+    }
+
     private struct SignedBackup {
         var encapsulation: Data
         var ciphertext: Data
