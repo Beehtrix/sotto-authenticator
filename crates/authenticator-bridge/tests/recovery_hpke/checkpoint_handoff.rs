@@ -14,6 +14,11 @@ struct HandoffRequest {
     challenge: [u8; 32],
 }
 
+struct HandoffReceiver {
+    pending: Option<HandoffRequest>,
+    trusted_source: VerifyingKey,
+}
+
 struct CheckpointHandoff {
     checkpoint: CheckpointIdentity,
     signature: Signature,
@@ -21,9 +26,46 @@ struct CheckpointHandoff {
 
 #[derive(Debug, PartialEq, Eq)]
 enum HandoffError {
+    NoPendingRequest,
     InvalidSourceProof,
     CheckpointMismatch,
     InvalidCheckpoint(CheckpointError),
+}
+
+impl HandoffReceiver {
+    fn start(
+        authority: VerifyingKey,
+        trusted_source: VerifyingKey,
+    ) -> Result<Self, getrandom::Error> {
+        let mut challenge = [0; 32];
+        getrandom::fill(&mut challenge)?;
+        Ok(Self {
+            pending: Some(HandoffRequest {
+                authority,
+                challenge,
+            }),
+            trusted_source,
+        })
+    }
+
+    fn request(&self) -> Option<&HandoffRequest> {
+        self.pending.as_ref()
+    }
+
+    fn accept(
+        &mut self,
+        handoff: &CheckpointHandoff,
+        candidate: &SignedRevocationCheckpoint,
+        destination: &mut CheckpointHistory,
+    ) -> Result<bool, HandoffError> {
+        let request = self.request().ok_or(HandoffError::NoPendingRequest)?;
+        handoff.verify(request, &self.trusted_source, candidate)?;
+        let advanced = destination
+            .remember(&request.authority, candidate)
+            .map_err(HandoffError::InvalidCheckpoint)?;
+        self.pending = None;
+        Ok(advanced)
+    }
 }
 
 impl CheckpointHandoff {
@@ -40,13 +82,12 @@ impl CheckpointHandoff {
         })
     }
 
-    fn accept(
+    fn verify(
         &self,
         request: &HandoffRequest,
         trusted_source: &VerifyingKey,
         candidate: &SignedRevocationCheckpoint,
-        destination: &mut CheckpointHistory,
-    ) -> Result<bool, HandoffError> {
+    ) -> Result<(), HandoffError> {
         trusted_source
             .verify_strict(
                 &handoff_transcript(request, self.checkpoint),
@@ -59,9 +100,7 @@ impl CheckpointHandoff {
         if verified != self.checkpoint {
             return Err(HandoffError::CheckpointMismatch);
         }
-        destination
-            .remember(&request.authority, candidate)
-            .map_err(HandoffError::InvalidCheckpoint)
+        Ok(())
     }
 }
 
@@ -89,14 +128,21 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
     let authority = signer.verifying_key();
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
     let trusted_source = source_signer.verifying_key();
-    let earlier_request = HandoffRequest {
-        authority,
-        challenge: [0x10; 32],
+
+    let earlier = signed_at(&current, current.sequence - 1, &signer);
+    assert_eq!(origin.remember(&authority, &earlier), Ok(true));
+    let (earlier_challenge, earlier_handoff) = {
+        let abandoned = HandoffReceiver::start(authority, trusted_source).unwrap();
+        let request = abandoned.request().unwrap();
+        let handoff = CheckpointHandoff::issue(request, &origin, &source_signer).unwrap();
+        (request.challenge, handoff)
     };
-    let request = HandoffRequest {
-        authority,
-        challenge: [0x11; 32],
-    };
+    assert_eq!(origin.remember(&authority, &current), Ok(true));
+    drop(origin);
+
+    let mut receiver = HandoffReceiver::start(authority, trusted_source).unwrap();
+    let request = receiver.request().unwrap();
+    assert_ne!(request.challenge, earlier_challenge);
     let other_authority =
         synthetic_sender_authority(&format!("{}vote", "zoo ".repeat(23))).verifying_key();
     let different_request = HandoffRequest {
@@ -104,18 +150,15 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
         challenge: request.challenge,
     };
 
-    let earlier = signed_at(&current, current.sequence - 1, &signer);
-    assert_eq!(origin.remember(&authority, &earlier), Ok(true));
-    let earlier_handoff =
-        CheckpointHandoff::issue(&earlier_request, &origin, &source_signer).unwrap();
-    assert_eq!(origin.remember(&authority, &current), Ok(true));
-    drop(origin);
-
     let origin = CheckpointHistory::open(&source_path);
-    let handoff = CheckpointHandoff::issue(&request, &origin, &source_signer).unwrap();
+    let handoff = CheckpointHandoff::issue(request, &origin, &source_signer).unwrap();
     assert!(CheckpointHandoff::issue(&different_request, &origin, &source_signer).is_none());
+    assert_eq!(
+        handoff.verify(&different_request, &trusted_source, &current),
+        Err(HandoffError::InvalidSourceProof)
+    );
     let other_signer = SigningKey::from_bytes(&[0x42; 32]);
-    let untrusted = CheckpointHandoff::issue(&request, &origin, &other_signer).unwrap();
+    let untrusted = CheckpointHandoff::issue(request, &origin, &other_signer).unwrap();
     let tampered = CheckpointHandoff {
         checkpoint: earlier_handoff.checkpoint,
         signature: handoff.signature,
@@ -126,52 +169,20 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
     let mut invalid = current.clone();
     invalid.signature = earlier.signature;
 
-    for (offer, context, candidate, expected_error) in [
-        (
-            &earlier_handoff,
-            &request,
-            &earlier,
-            HandoffError::InvalidSourceProof,
-        ),
-        (
-            &untrusted,
-            &request,
-            &current,
-            HandoffError::InvalidSourceProof,
-        ),
+    for (offer, candidate, expected_error) in [
+        (&earlier_handoff, &earlier, HandoffError::InvalidSourceProof),
+        (&untrusted, &current, HandoffError::InvalidSourceProof),
+        (&tampered, &earlier, HandoffError::InvalidSourceProof),
+        (&handoff, &earlier, HandoffError::CheckpointMismatch),
+        (&handoff, &conflict, HandoffError::CheckpointMismatch),
         (
             &handoff,
-            &different_request,
-            &current,
-            HandoffError::InvalidSourceProof,
-        ),
-        (
-            &tampered,
-            &request,
-            &earlier,
-            HandoffError::InvalidSourceProof,
-        ),
-        (
-            &handoff,
-            &request,
-            &earlier,
-            HandoffError::CheckpointMismatch,
-        ),
-        (
-            &handoff,
-            &request,
-            &conflict,
-            HandoffError::CheckpointMismatch,
-        ),
-        (
-            &handoff,
-            &request,
             &invalid,
             HandoffError::InvalidCheckpoint(CheckpointError::InvalidSignature),
         ),
     ] {
         assert_eq!(
-            offer.accept(context, &trusted_source, candidate, &mut destination),
+            receiver.accept(offer, candidate, &mut destination),
             Err(expected_error)
         );
         assert_eq!(destination.recorded(&authority), None);
@@ -179,9 +190,14 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
     }
 
     assert_eq!(
-        handoff.accept(&request, &trusted_source, &current, &mut destination),
+        receiver.accept(&handoff, &current, &mut destination),
         Ok(true)
     );
+    assert_eq!(
+        receiver.accept(&handoff, &current, &mut destination),
+        Err(HandoffError::NoPendingRequest)
+    );
+    assert!(receiver.request().is_none());
     drop(destination);
     let destination = CheckpointHistory::open(&destination_path);
     let recorded = destination

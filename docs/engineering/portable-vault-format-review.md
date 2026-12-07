@@ -780,8 +780,25 @@ the pinned Rust 1.99.0 toolchain.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
 The proof covers the state held by the trusted source for that
-challenge. Pairing, challenge lifecycle, transport and recovery when
-no trusted source is available still need review.
+challenge.
+
+### Single-use checkpoint handoff challenge
+
+The host receiver holds one pending challenge in memory and generates
+it from operating system randomness. A response to an abandoned
+challenge fails against a fresh request. Rejected responses leave the
+current request pending so a valid response can still seed SQLite
+history. After the checkpoint is saved, the receiver clears the
+request and rejects the same signed response.
+
+Keeping the challenge after a successful save made replay return a
+successful no-op. Clearing it before verification made the first
+rejection consume the request. The test failed in both cases and
+passed after restoring the receiver.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
+Pairing, request expiry, transport and recovery when no trusted source
+is available still need review.
 
 ### Shared sender signature vector
 
