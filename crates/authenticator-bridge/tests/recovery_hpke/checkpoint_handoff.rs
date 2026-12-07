@@ -39,7 +39,7 @@ impl HandoffRequest {
     }
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct TrustedSourcePin {
     authority: VerifyingKey,
     thumbprint: [u8; 32],
@@ -62,12 +62,20 @@ struct StoredSourcePin {
 }
 
 impl CheckpointHistory {
-    fn provision_source_pin(&self, pin: &TrustedSourcePin) -> rusqlite::Result<()> {
-        self.0.execute(
-            "INSERT INTO trusted_handoff_sources (authority, thumbprint) VALUES (?1, ?2)",
+    fn provision_source_pin(&self, pin: &TrustedSourcePin) -> rusqlite::Result<StoredSourcePin> {
+        self.0.query_row(
+            "INSERT INTO trusted_handoff_sources (authority, thumbprint) VALUES (?1, ?2)
+             RETURNING generation,
+                 (SELECT identity FROM checkpoint_history_identity WHERE singleton = 1)",
             params![pin.authority.as_bytes(), pin.thumbprint],
-        )?;
-        Ok(())
+            |row| {
+                Ok(StoredSourcePin {
+                    generation: row.get(0)?,
+                    database_identity: row.get(1)?,
+                    pin: *pin,
+                })
+            },
+        )
     }
 
     fn read_source_pin(
@@ -134,6 +142,7 @@ struct CheckpointHandoff {
 enum HandoffStartError {
     MissingSourcePin,
     SourcePinUnavailable,
+    SourcePinRevisionMismatch,
     SourcePinAuthorityMismatch,
     SourceKeyMismatch,
     ChallengeUnavailable,
@@ -155,12 +164,16 @@ impl HandoffReceiver {
     fn start_from_history(
         history: &CheckpointHistory,
         authority: VerifyingKey,
+        trusted_revision: &StoredSourcePin,
         presented_source: VerifyingKey,
         expires_at: Instant,
     ) -> Result<Self, HandoffStartError> {
         let pin = CheckpointHistory::read_source_pin(&history.0, authority)
             .map_err(|_| HandoffStartError::SourcePinUnavailable)?
             .ok_or(HandoffStartError::MissingSourcePin)?;
+        if &pin != trusted_revision {
+            return Err(HandoffStartError::SourcePinRevisionMismatch);
+        }
         Self::start(authority, pin, presented_source, expires_at)
     }
 
@@ -335,18 +348,25 @@ fn handoff_requires_an_independent_source_pin() {
     let trusted_pin = TrustedSourcePin::for_source(authority, &trusted_source);
     let expires_at = Instant::now() + Duration::from_secs(60);
 
+    let trusted_revision = history.provision_source_pin(&trusted_pin).unwrap();
     assert!(matches!(
-        HandoffReceiver::start_from_history(&history, authority, trusted_source, expires_at),
-        Err(HandoffStartError::MissingSourcePin)
-    ));
-    history.provision_source_pin(&trusted_pin).unwrap();
-    assert!(matches!(
-        HandoffReceiver::start_from_history(&history, authority, other_source, expires_at),
+        HandoffReceiver::start_from_history(
+            &history,
+            authority,
+            &trusted_revision,
+            other_source,
+            expires_at
+        ),
         Err(HandoffStartError::SourceKeyMismatch)
     ));
-    let receiver =
-        HandoffReceiver::start_from_history(&history, authority, trusted_source, expires_at)
-            .unwrap();
+    let receiver = HandoffReceiver::start_from_history(
+        &history,
+        authority,
+        &trusted_revision,
+        trusted_source,
+        expires_at,
+    )
+    .unwrap();
     assert!(receiver.request().is_some());
 }
 
@@ -359,20 +379,27 @@ fn handoff_source_pin_belongs_to_the_requested_recovery_authority() {
         synthetic_sender_authority(&format!("{}vote", "zoo ".repeat(23))).verifying_key();
     let trusted_source = SigningKey::from_bytes(&[0x41; 32]).verifying_key();
     let trusted_pin = TrustedSourcePin::for_source(authority, &trusted_source);
-    history.provision_source_pin(&trusted_pin).unwrap();
-    let stored_pin = CheckpointHistory::read_source_pin(&history.0, authority)
-        .unwrap()
-        .unwrap();
+    let trusted_revision = history.provision_source_pin(&trusted_pin).unwrap();
     let expires_at = Instant::now() + Duration::from_secs(60);
 
+    let receiver = HandoffReceiver::start_from_history(
+        &history,
+        authority,
+        &trusted_revision,
+        trusted_source,
+        expires_at,
+    )
+    .unwrap();
+    assert_eq!(receiver.request().unwrap().authority, authority);
     assert!(matches!(
-        HandoffReceiver::start(other_authority, stored_pin, trusted_source, expires_at),
+        HandoffReceiver::start(
+            other_authority,
+            trusted_revision,
+            trusted_source,
+            expires_at
+        ),
         Err(HandoffStartError::SourcePinAuthorityMismatch)
     ));
-    let receiver =
-        HandoffReceiver::start_from_history(&history, authority, trusted_source, expires_at)
-            .unwrap();
-    assert_eq!(receiver.request().unwrap().authority, authority);
 }
 
 #[test]
@@ -385,11 +412,11 @@ fn checkpoint_handoff_uses_the_source_pin_in_reopened_history() {
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
     let trusted_source = source_signer.verifying_key();
     let other_source = SigningKey::from_bytes(&[0x42; 32]).verifying_key();
-    {
+    let trusted_revision = {
         let history = CheckpointHistory::open(&destination_path);
         let pin = TrustedSourcePin::for_source(authority, &trusted_source);
-        history.provision_source_pin(&pin).unwrap();
-    }
+        history.provision_source_pin(&pin).unwrap()
+    };
 
     let mut destination = CheckpointHistory::open(&destination_path);
     let replacement = TrustedSourcePin::for_source(authority, &other_source);
@@ -400,22 +427,34 @@ fn checkpoint_handoff_uses_the_source_pin_in_reopened_history() {
         HandoffReceiver::start_from_history(
             &destination,
             other_authority,
+            &trusted_revision,
             trusted_source,
             expires_at
         ),
         Err(HandoffStartError::MissingSourcePin)
     ));
     assert!(matches!(
-        HandoffReceiver::start_from_history(&destination, authority, other_source, expires_at),
+        HandoffReceiver::start_from_history(
+            &destination,
+            authority,
+            &trusted_revision,
+            other_source,
+            expires_at
+        ),
         Err(HandoffStartError::SourceKeyMismatch)
     ));
 
     let mut origin = CheckpointHistory::open(&directory.path().join("source.sqlite"));
     let (_, checkpoint) = shared_revocation_checkpoint();
     assert_eq!(origin.remember(&authority, &checkpoint), Ok(true));
-    let mut receiver =
-        HandoffReceiver::start_from_history(&destination, authority, trusted_source, expires_at)
-            .unwrap();
+    let mut receiver = HandoffReceiver::start_from_history(
+        &destination,
+        authority,
+        &trusted_revision,
+        trusted_source,
+        expires_at,
+    )
+    .unwrap();
     let handoff =
         CheckpointHandoff::issue(receiver.request().unwrap(), &origin, &source_signer).unwrap();
     let response = handoff.to_bytes_with_checkpoint(&checkpoint).unwrap();
@@ -440,15 +479,20 @@ fn withdrawing_a_source_pin_invalidates_a_pending_checkpoint_handoff() {
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
     let trusted_source = source_signer.verifying_key();
     let pin = TrustedSourcePin::for_source(authority, &trusted_source);
-    destination.provision_source_pin(&pin).unwrap();
+    let trusted_revision = destination.provision_source_pin(&pin).unwrap();
     let (_, checkpoint) = shared_revocation_checkpoint();
     assert_eq!(origin.remember(&authority, &checkpoint), Ok(true));
 
     let started_at = Instant::now();
     let expires_at = started_at + Duration::from_secs(60);
-    let mut receiver =
-        HandoffReceiver::start_from_history(&destination, authority, trusted_source, expires_at)
-            .unwrap();
+    let mut receiver = HandoffReceiver::start_from_history(
+        &destination,
+        authority,
+        &trusted_revision,
+        trusted_source,
+        expires_at,
+    )
+    .unwrap();
     let handoff =
         CheckpointHandoff::issue(receiver.request().unwrap(), &origin, &source_signer).unwrap();
     let response = handoff.to_bytes_with_checkpoint(&checkpoint).unwrap();
@@ -488,15 +532,20 @@ fn reinstating_a_source_pin_requires_a_new_checkpoint_handoff() {
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
     let trusted_source = source_signer.verifying_key();
     let pin = TrustedSourcePin::for_source(authority, &trusted_source);
-    destination.provision_source_pin(&pin).unwrap();
+    let trusted_revision = destination.provision_source_pin(&pin).unwrap();
     let (_, checkpoint) = shared_revocation_checkpoint();
     assert_eq!(origin.remember(&authority, &checkpoint), Ok(true));
 
     let started_at = Instant::now();
     let expires_at = started_at + Duration::from_secs(60);
-    let mut receiver =
-        HandoffReceiver::start_from_history(&destination, authority, trusted_source, expires_at)
-            .unwrap();
+    let mut receiver = HandoffReceiver::start_from_history(
+        &destination,
+        authority,
+        &trusted_revision,
+        trusted_source,
+        expires_at,
+    )
+    .unwrap();
     let old_handoff =
         CheckpointHandoff::issue(receiver.request().unwrap(), &origin, &source_signer).unwrap();
     let old_response = old_handoff.to_bytes_with_checkpoint(&checkpoint).unwrap();
@@ -510,7 +559,7 @@ fn reinstating_a_source_pin_requires_a_new_checkpoint_handoff() {
         )
         .unwrap();
     assert_eq!(removed, 1);
-    writer.provision_source_pin(&pin).unwrap();
+    let reinstated_revision = writer.provision_source_pin(&pin).unwrap();
 
     let received_at = started_at + Duration::from_secs(1);
     assert_eq!(
@@ -520,9 +569,14 @@ fn reinstating_a_source_pin_requires_a_new_checkpoint_handoff() {
     assert!(receiver.request().is_none());
     assert_eq!(destination.recorded(&authority), None);
 
-    let mut fresh =
-        HandoffReceiver::start_from_history(&destination, authority, trusted_source, expires_at)
-            .unwrap();
+    let mut fresh = HandoffReceiver::start_from_history(
+        &destination,
+        authority,
+        &reinstated_revision,
+        trusted_source,
+        expires_at,
+    )
+    .unwrap();
     let fresh_handoff =
         CheckpointHandoff::issue(fresh.request().unwrap(), &origin, &source_signer).unwrap();
     let fresh_response = fresh_handoff.to_bytes_with_checkpoint(&checkpoint).unwrap();
@@ -550,15 +604,20 @@ fn replacing_checkpoint_history_requires_a_new_handoff() {
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
     let trusted_source = source_signer.verifying_key();
     let pin = TrustedSourcePin::for_source(authority, &trusted_source);
-    destination.provision_source_pin(&pin).unwrap();
+    let trusted_revision = destination.provision_source_pin(&pin).unwrap();
     let (_, checkpoint) = shared_revocation_checkpoint();
     assert_eq!(origin.remember(&authority, &checkpoint), Ok(true));
 
     let started_at = Instant::now();
     let expires_at = started_at + Duration::from_secs(60);
-    let mut pending =
-        HandoffReceiver::start_from_history(&destination, authority, trusted_source, expires_at)
-            .unwrap();
+    let mut pending = HandoffReceiver::start_from_history(
+        &destination,
+        authority,
+        &trusted_revision,
+        trusted_source,
+        expires_at,
+    )
+    .unwrap();
     let old_handoff =
         CheckpointHandoff::issue(pending.request().unwrap(), &origin, &source_signer).unwrap();
     let old_response = old_handoff.to_bytes_with_checkpoint(&checkpoint).unwrap();
@@ -580,10 +639,7 @@ fn replacing_checkpoint_history_requires_a_new_handoff() {
     )
     .unwrap();
     let mut replacement = CheckpointHistory::open(&destination_path);
-    replacement.provision_source_pin(&pin).unwrap();
-    let replacement_pin = CheckpointHistory::read_source_pin(&replacement.0, authority)
-        .unwrap()
-        .unwrap();
+    let replacement_pin = replacement.provision_source_pin(&pin).unwrap();
     assert_eq!(replacement_pin.generation, pending.source_pin.generation);
     assert!(replacement_pin.pin == pending.source_pin.pin);
 
@@ -595,9 +651,14 @@ fn replacing_checkpoint_history_requires_a_new_handoff() {
     assert!(pending.request().is_none());
     assert_eq!(replacement.recorded(&authority), None);
 
-    let mut fresh =
-        HandoffReceiver::start_from_history(&replacement, authority, trusted_source, expires_at)
-            .unwrap();
+    let mut fresh = HandoffReceiver::start_from_history(
+        &replacement,
+        authority,
+        &replacement_pin,
+        trusted_source,
+        expires_at,
+    )
+    .unwrap();
     let fresh_handoff =
         CheckpointHandoff::issue(fresh.request().unwrap(), &origin, &source_signer).unwrap();
     let fresh_response = fresh_handoff.to_bytes_with_checkpoint(&checkpoint).unwrap();
@@ -616,6 +677,63 @@ fn replacing_checkpoint_history_requires_a_new_handoff() {
 }
 
 #[test]
+fn restored_history_cannot_begin_a_handoff_with_an_older_source_pin() {
+    let directory = tempfile::tempdir().unwrap();
+    let destination_path = directory.path().join("destination.sqlite");
+    let snapshot_path = directory.path().join("snapshot.sqlite");
+    let authority = fixture_authority().verifying_key();
+    let trusted_source = SigningKey::from_bytes(&[0x41; 32]).verifying_key();
+    let pin = TrustedSourcePin::for_source(authority, &trusted_source);
+
+    let destination = CheckpointHistory::open(&destination_path);
+    let previous_revision = destination.provision_source_pin(&pin).unwrap();
+    drop(destination);
+    std::fs::copy(&destination_path, &snapshot_path).unwrap();
+
+    let destination = CheckpointHistory::open(&destination_path);
+    let removed = destination
+        .0
+        .execute(
+            "DELETE FROM trusted_handoff_sources WHERE authority = ?1",
+            params![authority.as_bytes()],
+        )
+        .unwrap();
+    assert_eq!(removed, 1);
+    let trusted_revision = destination.provision_source_pin(&pin).unwrap();
+    assert_eq!(
+        trusted_revision.database_identity,
+        previous_revision.database_identity
+    );
+    assert!(trusted_revision.generation > previous_revision.generation);
+    assert!(trusted_revision.pin == previous_revision.pin);
+    let expires_at = Instant::now() + Duration::from_secs(60);
+    let receiver = HandoffReceiver::start_from_history(
+        &destination,
+        authority,
+        &trusted_revision,
+        trusted_source,
+        expires_at,
+    )
+    .unwrap();
+    assert!(receiver.request().is_some());
+    drop(destination);
+
+    std::fs::copy(&snapshot_path, &destination_path).unwrap();
+    let restored = CheckpointHistory::open(&destination_path);
+    assert!(matches!(
+        HandoffReceiver::start_from_history(
+            &restored,
+            authority,
+            &trusted_revision,
+            trusted_source,
+            expires_at
+        ),
+        Err(HandoffStartError::SourcePinRevisionMismatch)
+    ));
+    assert_eq!(restored.recorded(&authority), None);
+}
+
+#[test]
 fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
     let directory = tempfile::tempdir().unwrap();
     let source_path = directory.path().join("source.sqlite");
@@ -629,7 +747,7 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
     let trusted_source = source_signer.verifying_key();
     let trusted_pin = TrustedSourcePin::for_source(authority, &trusted_source);
-    destination.provision_source_pin(&trusted_pin).unwrap();
+    let trusted_revision = destination.provision_source_pin(&trusted_pin).unwrap();
     let received_at = Instant::now();
     let expires_at = received_at + Duration::from_secs(60);
 
@@ -639,6 +757,7 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
         let abandoned = HandoffReceiver::start_from_history(
             &destination,
             authority,
+            &trusted_revision,
             trusted_source,
             expires_at,
         )
@@ -650,9 +769,14 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
     assert_eq!(origin.remember(&authority, &current), Ok(true));
     drop(origin);
 
-    let mut receiver =
-        HandoffReceiver::start_from_history(&destination, authority, trusted_source, expires_at)
-            .unwrap();
+    let mut receiver = HandoffReceiver::start_from_history(
+        &destination,
+        authority,
+        &trusted_revision,
+        trusted_source,
+        expires_at,
+    )
+    .unwrap();
     let request = receiver.request().unwrap();
     assert_ne!(request.challenge, earlier_challenge);
     let other_authority =
@@ -735,14 +859,19 @@ fn expired_handoff_cannot_seed_checkpoint_history() {
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
     let trusted_source = source_signer.verifying_key();
     let trusted_pin = TrustedSourcePin::for_source(authority, &trusted_source);
-    destination.provision_source_pin(&trusted_pin).unwrap();
+    let trusted_revision = destination.provision_source_pin(&trusted_pin).unwrap();
     assert_eq!(origin.remember(&authority, &current), Ok(true));
 
     let window = Duration::from_secs(60);
     let expires_at = Instant::now() + window;
-    let mut expired =
-        HandoffReceiver::start_from_history(&destination, authority, trusted_source, expires_at)
-            .unwrap();
+    let mut expired = HandoffReceiver::start_from_history(
+        &destination,
+        authority,
+        &trusted_revision,
+        trusted_source,
+        expires_at,
+    )
+    .unwrap();
     let old_handoff =
         CheckpointHandoff::issue(expired.request().unwrap(), &origin, &source_signer).unwrap();
     assert_eq!(
@@ -761,6 +890,7 @@ fn expired_handoff_cannot_seed_checkpoint_history() {
     let mut retry = HandoffReceiver::start_from_history(
         &destination,
         authority,
+        &trusted_revision,
         trusted_source,
         retry_expires_at,
     )
@@ -798,15 +928,20 @@ fn checkpoint_handoff_checks_transferred_bytes_before_seeding_history() {
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
     let trusted_source = source_signer.verifying_key();
     let trusted_pin = TrustedSourcePin::for_source(authority, &trusted_source);
-    destination.provision_source_pin(&trusted_pin).unwrap();
+    let trusted_revision = destination.provision_source_pin(&trusted_pin).unwrap();
     let candidate = signed_at(&current, 0x0102_0304_0506_0708, &signer);
     assert_eq!(origin.remember(&authority, &candidate), Ok(true));
 
     let received_at = Instant::now();
     let expires_at = received_at + Duration::from_secs(60);
-    let mut receiver =
-        HandoffReceiver::start_from_history(&destination, authority, trusted_source, expires_at)
-            .unwrap();
+    let mut receiver = HandoffReceiver::start_from_history(
+        &destination,
+        authority,
+        &trusted_revision,
+        trusted_source,
+        expires_at,
+    )
+    .unwrap();
     let request = receiver.request().unwrap().to_bytes();
     assert!(HandoffRequest::from_bytes(&request[..request.len() - 1]).is_none());
     let mut extended_request = request.to_vec();
@@ -854,14 +989,19 @@ fn checkpoint_handoff_checks_the_signed_checkpoint_in_the_response() {
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
     let trusted_source = source_signer.verifying_key();
     let trusted_pin = TrustedSourcePin::for_source(authority, &trusted_source);
-    destination.provision_source_pin(&trusted_pin).unwrap();
+    let trusted_revision = destination.provision_source_pin(&trusted_pin).unwrap();
     assert_eq!(origin.remember(&authority, &current), Ok(true));
 
     let received_at = Instant::now();
     let expires_at = received_at + Duration::from_secs(60);
-    let mut receiver =
-        HandoffReceiver::start_from_history(&destination, authority, trusted_source, expires_at)
-            .unwrap();
+    let mut receiver = HandoffReceiver::start_from_history(
+        &destination,
+        authority,
+        &trusted_revision,
+        trusted_source,
+        expires_at,
+    )
+    .unwrap();
     let request = receiver.request().unwrap().to_bytes();
     let request = HandoffRequest::from_bytes(&request).unwrap();
     let handoff = CheckpointHandoff::issue(&request, &origin, &source_signer).unwrap();
