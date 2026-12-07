@@ -1,4 +1,4 @@
-//! Host SQLite fixture for retaining a verified revocation sequence across processes.
+//! Host SQLite fixture for retaining a verified checkpoint identity across processes.
 
 use std::{
     path::Path,
@@ -6,10 +6,10 @@ use std::{
 };
 
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use super::{
-    shared_revocation_checkpoint, synthetic_sender_authority, CheckpointError,
+    shared_revocation_checkpoint, synthetic_sender_authority, CheckpointError, CheckpointIdentity,
     SignedRevocationCheckpoint,
 };
 
@@ -25,7 +25,8 @@ impl CheckpointHistory {
             .execute_batch(
                 "CREATE TABLE IF NOT EXISTS revocation_history (
                      authority BLOB NOT NULL PRIMARY KEY CHECK (length(authority) = 32),
-                     sequence BLOB NOT NULL CHECK (length(sequence) = 8)
+                     sequence BLOB NOT NULL CHECK (length(sequence) = 8),
+                     digest BLOB NOT NULL CHECK (length(digest) = 32)
                  ) STRICT;",
             )
             .unwrap();
@@ -33,33 +34,58 @@ impl CheckpointHistory {
     }
 
     fn remember(
-        &self,
+        &mut self,
         authority: &VerifyingKey,
         checkpoint: &SignedRevocationCheckpoint,
     ) -> Result<bool, CheckpointError> {
-        checkpoint.verify(authority, None)?;
-        // Fixed-width big-endian blobs preserve unsigned ordering in the comparison.
-        let written = self
+        let tx = self
             .0
-            .execute(
-                "INSERT INTO revocation_history (authority, sequence) VALUES (?1, ?2)
-                 ON CONFLICT(authority) DO UPDATE SET sequence = excluded.sequence
-                 WHERE excluded.sequence > revocation_history.sequence",
-                params![authority.as_bytes(), checkpoint.sequence.to_be_bytes()],
-            )
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .unwrap();
-        Ok(written == 1)
+        let advanced = Self::stage_checkpoint(&tx, authority, checkpoint)?;
+        tx.commit().unwrap();
+        Ok(advanced)
     }
 
-    fn minimum_sequence(&self, authority: &VerifyingKey) -> Option<u64> {
-        self.0
-            .query_row(
-                "SELECT sequence FROM revocation_history WHERE authority = ?1",
-                params![authority.as_bytes()],
-                |row| row.get::<_, [u8; 8]>(0).map(u64::from_be_bytes),
-            )
-            .optional()
-            .unwrap()
+    fn stage_checkpoint(
+        tx: &Transaction<'_>,
+        authority: &VerifyingKey,
+        checkpoint: &SignedRevocationCheckpoint,
+    ) -> Result<bool, CheckpointError> {
+        let verified = checkpoint.verify(authority, None)?;
+        // The writer holds the transaction across the comparison and update.
+        if let Some(recorded) = Self::read(tx, authority) {
+            verified.check_for_conflict(recorded)?;
+            if verified.sequence <= recorded.sequence {
+                return Ok(false);
+            }
+        }
+        tx.execute(
+            "INSERT INTO revocation_history (authority, sequence, digest) VALUES (?1, ?2, ?3)
+             ON CONFLICT(authority) DO UPDATE SET sequence = excluded.sequence, digest = excluded.digest",
+            params![authority.as_bytes(), verified.sequence.to_be_bytes(), verified.digest],
+        )
+        .unwrap();
+        Ok(true)
+    }
+
+    fn recorded(&self, authority: &VerifyingKey) -> Option<CheckpointIdentity> {
+        Self::read(&self.0, authority)
+    }
+
+    fn read(db: &Connection, authority: &VerifyingKey) -> Option<CheckpointIdentity> {
+        db.query_row(
+            "SELECT sequence, digest FROM revocation_history WHERE authority = ?1",
+            params![authority.as_bytes()],
+            |row| {
+                Ok(CheckpointIdentity {
+                    sequence: u64::from_be_bytes(row.get(0)?),
+                    digest: row.get(1)?,
+                })
+            },
+        )
+        .optional()
+        .unwrap()
     }
 }
 
@@ -101,18 +127,35 @@ fn committed_checkpoint_history_survives_the_writer_process() {
     let (_, current) = shared_revocation_checkpoint();
     let signer = fixture_authority();
     let authority = signer.verifying_key();
-    let history = CheckpointHistory::open(&path);
-    let minimum = history.minimum_sequence(&authority);
-    assert_eq!(minimum, Some(current.sequence));
+    let mut history = CheckpointHistory::open(&path);
+    let recorded = history.recorded(&authority).expect("committed checkpoint");
+    assert_eq!(current.verify(&authority, None), Ok(recorded));
+    assert_eq!(
+        current.verify_against_history(&authority, recorded),
+        Ok(recorded)
+    );
 
     let older = signed_at(&current, current.sequence - 1, &signer);
-    assert_eq!(older.verify(&authority, None), Ok(()));
+    assert!(older.verify(&authority, None).is_ok());
     assert_eq!(
-        older.verify(&authority, minimum),
+        older.verify_against_history(&authority, recorded),
         Err(CheckpointError::StaleSequence)
     );
     assert_eq!(history.remember(&authority, &older), Ok(false));
     assert_eq!(history.remember(&authority, &current), Ok(false));
+
+    let mut conflict = current.clone();
+    conflict.revoked_senders.pop();
+    conflict.signature = signer.sign(&conflict.transcript());
+    assert!(conflict.verify(&authority, None).is_ok());
+    assert_eq!(
+        conflict.verify_against_history(&authority, recorded),
+        Err(CheckpointError::ConflictingCheckpoint)
+    );
+    assert_eq!(
+        history.remember(&authority, &conflict),
+        Err(CheckpointError::ConflictingCheckpoint)
+    );
 
     let mut relabelled = current.clone();
     relabelled.sequence += 1;
@@ -122,15 +165,15 @@ fn committed_checkpoint_history_survives_the_writer_process() {
     );
     let other_authority =
         synthetic_sender_authority(&format!("{}vote", "zoo ".repeat(23))).verifying_key();
-    assert_eq!(history.minimum_sequence(&other_authority), None);
-    assert_eq!(history.minimum_sequence(&authority), minimum);
+    assert_eq!(history.recorded(&other_authority), None);
+    assert_eq!(history.recorded(&authority), Some(recorded));
 }
 
 #[test]
 #[ignore = "child process for the committed checkpoint history test"]
 fn commit_checkpoint_in_child() {
     let path = std::env::var_os(CHILD_DATABASE).expect("fixture database path");
-    let history = CheckpointHistory::open(Path::new(&path));
+    let mut history = CheckpointHistory::open(Path::new(&path));
     let (_, checkpoint) = shared_revocation_checkpoint();
     let authority = fixture_authority().verifying_key();
     assert_eq!(history.remember(&authority, &checkpoint), Ok(true));
@@ -143,7 +186,7 @@ fn interrupted_checkpoint_update_preserves_the_committed_minimum_until_retry() {
     let (_, committed) = shared_revocation_checkpoint();
     let signer = fixture_authority();
     let authority = signer.verifying_key();
-    let history = CheckpointHistory::open(&path);
+    let mut history = CheckpointHistory::open(&path);
     history
         .0
         .execute_batch("PRAGMA journal_mode = DELETE")
@@ -161,25 +204,23 @@ fn interrupted_checkpoint_update_preserves_the_committed_minimum_until_retry() {
     );
     let journal_exists = path.with_extension("sqlite-journal").is_file();
 
-    let history = CheckpointHistory::open(&path);
-    let minimum = history.minimum_sequence(&authority);
-    assert_eq!(minimum, Some(committed.sequence));
+    let mut history = CheckpointHistory::open(&path);
+    let recorded = history.recorded(&authority).expect("committed checkpoint");
+    assert_eq!(committed.verify(&authority, None), Ok(recorded));
     assert!(
         journal_exists,
         "the interrupted update must leave a rollback journal"
     );
-    assert_eq!(committed.verify(&authority, minimum), Ok(()));
 
     let retry = signed_at(&committed, committed.sequence + 1, &signer);
     assert_eq!(history.remember(&authority, &retry), Ok(true));
     drop(history);
 
     let reopened = CheckpointHistory::open(&path);
-    let minimum = reopened.minimum_sequence(&authority);
-    assert_eq!(minimum, Some(retry.sequence));
-    assert_eq!(retry.verify(&authority, minimum), Ok(()));
+    let recorded = reopened.recorded(&authority).expect("retried checkpoint");
+    assert_eq!(retry.verify(&authority, None), Ok(recorded));
     assert_eq!(
-        committed.verify(&authority, minimum),
+        committed.verify_against_history(&authority, recorded),
         Err(CheckpointError::StaleSequence)
     );
 }
@@ -188,16 +229,23 @@ fn interrupted_checkpoint_update_preserves_the_committed_minimum_until_retry() {
 #[ignore = "child process for the interrupted checkpoint update test"]
 fn interrupt_checkpoint_writer() {
     let path = std::env::var_os(CHILD_DATABASE).expect("fixture database path");
-    let history = CheckpointHistory::open(Path::new(&path));
+    let mut history = CheckpointHistory::open(Path::new(&path));
     let (_, committed) = shared_revocation_checkpoint();
     let signer = fixture_authority();
     let authority = signer.verifying_key();
     let pending = signed_at(&committed, committed.sequence + 1, &signer);
 
-    history.0.execute_batch("BEGIN IMMEDIATE").unwrap();
-    assert_eq!(history.remember(&authority, &pending), Ok(true));
-    assert_eq!(history.minimum_sequence(&authority), Some(pending.sequence));
-    history.0.cache_flush().unwrap();
+    let tx = history
+        .0
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .unwrap();
+    assert_eq!(
+        CheckpointHistory::stage_checkpoint(&tx, &authority, &pending),
+        Ok(true)
+    );
+    let recorded = CheckpointHistory::read(&tx, &authority).expect("staged checkpoint");
+    assert_eq!(pending.verify(&authority, None), Ok(recorded));
+    tx.cache_flush().unwrap();
     // Exit after flushing dirty pages so reopening must recover the previous checkpoint.
     std::process::exit(INTERRUPTED_EXIT);
 }
@@ -206,7 +254,7 @@ fn interrupt_checkpoint_writer() {
 fn history_retains_sequences_above_the_signed_integer_limit() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("revocation.sqlite");
-    let history = CheckpointHistory::open(&path);
+    let mut history = CheckpointHistory::open(&path);
     let (_, checkpoint) = shared_revocation_checkpoint();
     let signer = fixture_authority();
     let authority = signer.verifying_key();
@@ -219,5 +267,7 @@ fn history_retains_sequences_above_the_signed_integer_limit() {
     drop(history);
 
     let reopened = CheckpointHistory::open(&path);
-    assert_eq!(reopened.minimum_sequence(&authority), Some(u64::MAX));
+    let recorded = reopened.recorded(&authority).expect("highest checkpoint");
+    assert_eq!(recorded.sequence, u64::MAX);
+    assert_eq!(highest.verify(&authority, None), Ok(recorded));
 }

@@ -51,6 +51,22 @@ struct AuthorisedSender {
 enum CheckpointError {
     InvalidSignature,
     StaleSequence,
+    ConflictingCheckpoint,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CheckpointIdentity {
+    sequence: u64,
+    digest: [u8; 32],
+}
+
+impl CheckpointIdentity {
+    fn check_for_conflict(self, recorded: Self) -> Result<(), CheckpointError> {
+        if self.sequence == recorded.sequence && self.digest != recorded.digest {
+            return Err(CheckpointError::ConflictingCheckpoint);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone)]
@@ -74,14 +90,28 @@ impl SignedRevocationCheckpoint {
         &self,
         authority: &VerifyingKey,
         minimum_sequence: Option<u64>,
-    ) -> Result<(), CheckpointError> {
+    ) -> Result<CheckpointIdentity, CheckpointError> {
+        let transcript = self.transcript();
         authority
-            .verify_strict(&self.transcript(), &self.signature)
+            .verify_strict(&transcript, &self.signature)
             .map_err(|_| CheckpointError::InvalidSignature)?;
         if minimum_sequence.is_some_and(|minimum| self.sequence < minimum) {
             return Err(CheckpointError::StaleSequence);
         }
-        Ok(())
+        Ok(CheckpointIdentity {
+            sequence: self.sequence,
+            digest: Sha256::digest(transcript).into(),
+        })
+    }
+
+    fn verify_against_history(
+        &self,
+        authority: &VerifyingKey,
+        recorded: CheckpointIdentity,
+    ) -> Result<CheckpointIdentity, CheckpointError> {
+        let verified = self.verify(authority, Some(recorded.sequence))?;
+        verified.check_for_conflict(recorded)?;
+        Ok(verified)
     }
 }
 
@@ -643,7 +673,7 @@ fn verifies_the_shared_revocation_checkpoint_against_recovery_words() {
     let words = format!("{}art", "abandon ".repeat(23));
     let authority = synthetic_sender_authority(&words).verifying_key();
     assert_eq!(HEXLOWER.encode(authority.as_bytes()), expected_authority);
-    assert_eq!(checkpoint.verify(&authority, None), Ok(()));
+    assert!(checkpoint.verify(&authority, None).is_ok());
 
     let other_words = format!("{}vote", "zoo ".repeat(23));
     let other_authority = synthetic_sender_authority(&other_words).verifying_key();
@@ -673,13 +703,13 @@ fn rejects_a_signed_revocation_checkpoint_older_than_trusted_history() {
     let authority = synthetic_sender_authority(&words);
     let public_authority = authority.verifying_key();
     let minimum_sequence = Some(current.sequence);
-    assert_eq!(current.verify(&public_authority, minimum_sequence), Ok(()));
+    assert!(current.verify(&public_authority, minimum_sequence).is_ok());
 
     let mut older = current;
     older.sequence -= 1;
     older.revoked_senders.clear();
     older.signature = authority.sign(&older.transcript());
-    assert_eq!(older.verify(&public_authority, None), Ok(()));
+    assert!(older.verify(&public_authority, None).is_ok());
     assert_eq!(
         older.verify(&public_authority, minimum_sequence),
         Err(CheckpointError::StaleSequence)
