@@ -581,8 +581,26 @@ xcrun simctl list runtimes
 python3 scripts/check-ios-revocation-relaunch.py com.apple.CoreSimulator.SimRuntime.iOS-27-2
 ```
 
-The check covers app relaunch on the same simulator. Device restart,
-physical-device behaviour and fresh-device recovery remain open.
+### Checkpoint readback after a simulator restart
+
+The restart option boots the disposable simulator before the writer,
+shuts it down after the write and waits for it to finish booting
+before launching the reader. Both phases use the same test Keychain
+namespace.
+
+On the iOS 27.2 arm64 simulator, the new app process recovered
+sequence 2 after the restart and used it to reject the older signed
+checkpoint at sequence 1. Deleting the saved item before shutdown
+made the reader fail after boot because it found no sequence.
+[Simulator runner](../../scripts/check-ios-revocation-relaunch.py)
+
+```sh
+python3 scripts/check-ios-revocation-relaunch.py \
+  com.apple.CoreSimulator.SimRuntime.iOS-27-2 --restart-simulator
+```
+
+This checks a controlled simulator shutdown and boot. Physical-device
+restart, power loss and fresh-device recovery remain open.
 
 ### Shared revocation checkpoint vector
 
