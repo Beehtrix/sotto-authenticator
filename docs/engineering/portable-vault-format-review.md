@@ -860,11 +860,17 @@ The matched key verifies the response for that challenge.
 The test rejects a missing pin and a different source key before
 starting a handoff. Trusting the presented key when the pin was
 missing and skipping the thumbprint comparison each failed the test.
+
+The pin also carries the recovery authority it covers. The receiver
+checks that authority before it checks the presented source key. The
+test presents the same pinned source key for a different authority
+and expects the request to be rejected before challenge generation.
+Removing the authority check allowed that request and failed the test.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
-The fixture assumes the receiver already has the trusted thumbprint.
-How to establish that pin and recover without a trusted source still
-needs review.
+The fixture assumes the receiver already has the trusted authority
+and thumbprint together. How to establish and store that pin, and
+how to recover without a trusted source, still need review.
 
 ### Shared sender signature vector
 
