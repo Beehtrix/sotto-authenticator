@@ -735,6 +735,29 @@ The test covers process interruption with host SQLite in rollback
 journal mode. Power loss, physical-device relaunch and trusted history
 on a replacement device still need verification.
 
+### Checkpoint identity across Rust reader processes
+
+The Rust fixture stores the verified sequence and SHA-256 digest in
+the same SQLite row. A writer compares the previous record and
+replaces both fields in one transaction. The reader can reopen the
+database after the writer exits and require the retained digest when
+a signed checkpoint has the same sequence.
+
+A different signed checkpoint at that sequence fails both the
+reader's check and an attempt to save it. The original record stays
+intact. An interrupted update preserves the previous pair, and a
+committed retry advances both fields. Node independently reproduced
+the digest stored by the Rust writer for the shared checkpoint.
+
+Removing the conflict comparison failed the process-restart test.
+Updating only the sequence failed the full-width sequence test.
+All 104 Rust workspace tests passed after restoration on macOS with
+the pinned Rust 1.99.0 toolchain.
+[Rust checkpoint history tests](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_history.rs)
+
+The database schema belongs to the host test fixture. Native storage
+and trusted checkpoint delivery after device loss still need review.
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
