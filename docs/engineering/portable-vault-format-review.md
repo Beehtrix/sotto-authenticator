@@ -758,6 +758,31 @@ the pinned Rust 1.99.0 toolchain.
 The database schema belongs to the host test fixture. Native storage
 and trusted checkpoint delivery after device loss still need review.
 
+### Checkpoint handoff from an available device
+
+The host fixture uses separate SQLite databases for a source and a
+receiving reader. The source reopens its history and signs a response
+covering the receiving reader's challenge, recovery authority,
+checkpoint sequence and digest. The receiving reader starts with
+empty history and a separately trusted source public key.
+
+The new history stays empty when the reader receives a response for
+an earlier challenge, an untrusted source signature, a response for
+another recovery authority or a modified response. It also rejects
+older or conflicting checkpoint contents and an invalid checkpoint
+signature. The matching checkpoint can seed history, which a later
+lookup uses to reject a conflict at the recorded sequence.
+
+Removing the challenge from the signed response or skipping the
+checkpoint comparison let the wrong checkpoint seed history. All 105
+Rust workspace tests passed after restoring both checks on macOS with
+the pinned Rust 1.99.0 toolchain.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
+The proof covers the state held by the trusted source for that
+challenge. Pairing, challenge lifecycle, transport and recovery when
+no trusted source is available still need review.
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
