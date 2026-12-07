@@ -914,8 +914,22 @@ authority and thumbprint, or allowing SQLite to reuse a deleted pin's
 generation, accepted the old reply and failed the test.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
-The generation is local to the host fixture database. Behaviour
-after database rollback or replacement still needs review.
+### Database identity for a checkpoint handoff
+
+The host fixture creates a random database identity once and stores
+it in SQLite. The receiver records the identity with the source pin
+and rechecks both in the transaction that saves the checkpoint.
+
+The test reopens the original database and finds the same identity.
+It then creates a new database at the same path with an identical pin
+and generation. The old response leaves the replacement history empty.
+A fresh handoff can seed it. Ignoring the database identity allowed
+the old response to write, and replacing the identity on reopen broke
+the stability check.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
+The fixture covers independently created replacements. Rollback and
+restoring a copy of the original database still need review.
 
 ### Shared sender signature vector
 

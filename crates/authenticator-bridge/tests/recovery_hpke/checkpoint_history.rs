@@ -35,7 +35,13 @@ impl CheckpointHistory {
                      generation INTEGER PRIMARY KEY AUTOINCREMENT,
                      authority BLOB NOT NULL UNIQUE CHECK (length(authority) = 32),
                      thumbprint BLOB NOT NULL CHECK (length(thumbprint) = 32)
-                 ) STRICT;",
+                 ) STRICT;
+                 CREATE TABLE IF NOT EXISTS checkpoint_history_identity (
+                     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                     identity BLOB NOT NULL CHECK (length(identity) = 32)
+                 ) STRICT;
+                 INSERT INTO checkpoint_history_identity (singleton, identity)
+                 VALUES (1, randomblob(32)) ON CONFLICT(singleton) DO NOTHING;",
             )
             .unwrap();
         Self(connection)
