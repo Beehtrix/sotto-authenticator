@@ -887,6 +887,22 @@ The fixture stores one provisioned pin per authority. Pairing, pin
 rotation, native storage and recovery without a trusted source still
 need review.
 
+### Source pin recheck when saving a handoff
+
+The receiver rechecks the stored source pin in the same SQLite write
+transaction that saves the verified checkpoint. The host test removes
+the pin through a second connection after the challenge is issued.
+The signed response leaves history empty and closes the challenge.
+Reinstating the same pin afterwards still leaves that challenge closed.
+
+Removing the pin recheck let the response seed history after withdrawal.
+Keeping the challenge open let the same response seed history after
+the pin was reinstated. Both regressions failed the test.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
+The fixture checks the current pin. Detecting removal and reinstatement
+that both happen before the receiver checks it still needs review.
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
