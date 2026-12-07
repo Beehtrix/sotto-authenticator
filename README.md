@@ -58,9 +58,12 @@ The build scripts below require macOS with Xcode 26.6 command line tools, Rust
 ./scripts/smoke-swift-bridge.sh
 ./scripts/build-rust-ios.sh
 xcodegen generate --spec apps/ios/project.yml --project apps/ios
+# Build-only for the arm64 simulator slice. Uses a generic destination so the
+# step does not depend on a particular simulator device name or runtime.
 xcodebuild -project apps/ios/AuthenticatorSpike.xcodeproj \
   -scheme AuthenticatorSpike \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build
+  -destination 'generic/platform=iOS Simulator' \
+  ARCHS=arm64 build
 ./scripts/build-rust-android.sh
 ./apps/android/gradlew -p apps/android assembleDebug
 ```

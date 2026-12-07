@@ -30,12 +30,20 @@ cargo test --locked --workspace
 ./scripts/smoke-swift-bridge.sh
 ./scripts/build-rust-ios.sh
 xcodegen generate --spec apps/ios/project.yml --project apps/ios
+# Build the iOS app for the arm64 simulator slice without picking a named
+# device. Launching or UI-testing on a particular simulator is a separate step.
 xcodebuild -project apps/ios/AuthenticatorSpike.xcodeproj \
   -scheme AuthenticatorSpike \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.3.1' build
+  -destination 'generic/platform=iOS Simulator' \
+  ARCHS=arm64 build
 ./scripts/build-rust-android.sh
 cd apps/android && ./gradlew assembleDebug
 ```
+
+Earlier reproduction used a named destination such as
+`platform=iOS Simulator,name=iPhone 17 Pro,OS=26.3.1`. That still records the
+runtime used for historical device checks; the quick-start command above is
+build-only and works when available simulator names differ.
 
 The Swift smoke test checks the code and the typed error for the malformed
 suffix. Install and launch the Android APK on a supported emulator and check
