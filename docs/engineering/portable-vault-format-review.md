@@ -850,6 +850,22 @@ history. Both changes failed the regression test.
 The layout and sender limit belong to the host fixture. Production
 transport and its limits still need review.
 
+### Pinned source key for a checkpoint handoff
+
+The host receiver takes a trusted thumbprint and a presented Ed25519
+public key as separate inputs. It reuses the SHA-256 JWK thumbprint
+from the sender probe and creates a challenge only after a match.
+The matched key verifies the response for that challenge.
+
+The test rejects a missing pin and a different source key before
+starting a handoff. Trusting the presented key when the pin was
+missing and skipping the thumbprint comparison each failed the test.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
+The fixture assumes the receiver already has the trusted thumbprint.
+How to establish that pin and recover without a trusted source still
+needs review.
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
