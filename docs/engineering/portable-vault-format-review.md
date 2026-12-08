@@ -931,12 +931,12 @@ the stability check.
 ### Retained source pin revision after restoring history
 
 The host fixture returns a pin revision when a trusted source is
-provisioned. The caller retains that revision outside SQLite and
-supplies it when starting a handoff. The receiver checks the database
-identity, authority, thumbprint and generation before issuing a
-challenge.
+provisioned. The caller retains that revision separately from the
+history database and supplies it when starting a handoff. The receiver
+checks the database identity, authority, thumbprint and generation
+before issuing a challenge.
 
-The test retains a newer revision in memory, then restores the
+The test retains a newer revision, then restores the
 original SQLite snapshot. The restored database has the same identity
 and thumbprint, with an older pin generation. The receiver refuses
 to start a handoff. Skipping the generation comparison allowed the
@@ -950,9 +950,23 @@ let the old reply write. Keeping the challenge open let a later
 submission succeed with the old revision.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
-The caller supplies the latest retained revision when starting a
-handoff and when receiving the reply. Durable independent storage,
-coordination with pin changes and rollback with the same pin revision
+### Retained source pin revision in a separate store
+
+The host test now writes the retained revision to a second SQLite
+file. For each authority, the store accepts a newer generation for
+the recorded database identity. After restoring the history snapshot
+and reopening the separate store, the test verifies that the older
+revision cannot overwrite the newer record. It uses the reloaded
+revision at both handoff checks.
+
+Removing the generation condition let an older write replace the
+record. Using an in-memory store let the older write succeed after
+reopening. Both changes failed the regression test.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
+The separate file must survive restoration of the history database.
+Native protected storage, coordination between the two writes and
+rollback of both stores or of history with the same pin revision
 still need review.
 
 ### Shared sender signature vector
