@@ -992,8 +992,18 @@ transaction that writes its pin. The counter survives pin deletion.
 The retry matches the retained revision and preserves the second
 authority's pin in both stores.
 
+Two connections can observe the same earlier revision before one of
+them completes the retry. The fixture checks the writer's expected
+revision inside the history write transaction before staging any
+change. The test starts a new handoff after the first retry commits,
+then submits a second retry based on the earlier revision. Both
+stores retain the completed revision, and the receiver accepts the
+pending signed reply. The previous fixture tried to advance the
+revision again and failed the test.
+
 The host test uses SQLite rollback journal mode. Power loss and
-intervening changes to the same authority still need review.
+changes to a different source key for the same authority still need
+review.
 
 ### Shared sender signature vector
 
