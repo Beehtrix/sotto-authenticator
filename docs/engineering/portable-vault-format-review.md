@@ -1037,7 +1037,23 @@ identity, previous generation or replacement thumbprint failed the
 test.
 
 The fixture uses synthetic recovery authority keys. How a user
-authorises a replacement and how the proof is delivered remain open.
+authorises a replacement remains open.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
+### Replacement authorisation byte exchange
+
+The host fixture delivers a 128-byte message containing the recovery
+authority public key, replacement thumbprint and signature. The
+receiver checks the exact length and verifies the signature against
+its expected previous revision before staging the change.
+
+The test rejects a truncated or extended message, a changed thumbprint
+and a same-key reinstatement sent as a replacement. The valid bytes
+still work when retrying after an interruption. Allowing trailing
+bytes or allowing the message to request reinstatement failed the test.
+
+The byte layout belongs to the host fixture. Production transport
+remains open.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
 ### Shared sender signature vector
