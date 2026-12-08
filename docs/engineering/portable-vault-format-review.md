@@ -902,10 +902,10 @@ the pin was reinstated. Both regressions failed the test.
 
 ### Source pin reinstatement during a handoff
 
-SQLite assigns each inserted pin a generation using an
-`AUTOINCREMENT` identifier. The receiver retains that generation at
-the start of the handoff and checks it alongside the authority and
-thumbprint in the transaction that saves the checkpoint.
+SQLite assigns each inserted pin a generation. The receiver retains
+that generation at the start of the handoff and checks it alongside
+the authority and thumbprint in the transaction that saves the
+checkpoint.
 
 The test removes and reinstates the same pin before the first reply.
 The old reply leaves checkpoint history empty. A fresh challenge for
@@ -984,9 +984,16 @@ the readback assertion. Rolling back before exit removed the journal
 and failed the journal assertion.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
+The host test provisions a pin for a second authority through a
+separate connection before retrying. With a database-wide generation
+counter, that write consumed the generation needed by the retry.
+SQLite now increments a counter for each authority in the same
+transaction that writes its pin. The counter survives pin deletion.
+The retry matches the retained revision and preserves the second
+authority's pin in both stores.
+
 The host test uses SQLite rollback journal mode. Power loss and
-recovery when another write has advanced the generation still need
-review.
+intervening changes to the same authority still need review.
 
 ### Shared sender signature vector
 

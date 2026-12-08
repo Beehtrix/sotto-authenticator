@@ -127,19 +127,37 @@ impl RetainedPinRevisions {
 }
 
 impl CheckpointHistory {
-    fn provision_source_pin(&self, pin: &TrustedSourcePin) -> rusqlite::Result<StoredSourcePin> {
-        Self::insert_source_pin(&self.0, pin)
+    fn provision_source_pin(
+        &mut self,
+        pin: &TrustedSourcePin,
+    ) -> rusqlite::Result<StoredSourcePin> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let stored = Self::insert_source_pin(&tx, pin)?;
+        tx.commit()?;
+        Ok(stored)
     }
 
     fn insert_source_pin(
-        connection: &Connection,
+        tx: &Transaction<'_>,
         pin: &TrustedSourcePin,
     ) -> rusqlite::Result<StoredSourcePin> {
-        connection.query_row(
-            "INSERT INTO trusted_handoff_sources (authority, thumbprint) VALUES (?1, ?2)
+        // Keep the generation when a pin is removed so reinstating it cannot reuse a revision.
+        let generation: i64 = tx.query_row(
+            "INSERT INTO trusted_handoff_source_generations (authority, generation)
+             VALUES (?1, 1)
+             ON CONFLICT(authority) DO UPDATE SET generation = generation + 1
+             RETURNING generation",
+            params![pin.authority.as_bytes()],
+            |row| row.get(0),
+        )?;
+        tx.query_row(
+            "INSERT INTO trusted_handoff_sources (authority, generation, thumbprint)
+             VALUES (?1, ?2, ?3)
              RETURNING generation,
                  (SELECT identity FROM checkpoint_history_identity WHERE singleton = 1)",
-            params![pin.authority.as_bytes(), pin.thumbprint],
+            params![pin.authority.as_bytes(), generation, pin.thumbprint],
             |row| {
                 Ok(StoredSourcePin {
                     generation: row.get(0)?,
@@ -449,7 +467,7 @@ fn handoff_transcript(request: &HandoffRequest, checkpoint: CheckpointIdentity) 
 #[test]
 fn handoff_requires_an_independent_source_pin() {
     let directory = tempfile::tempdir().unwrap();
-    let history = CheckpointHistory::open(&directory.path().join("destination.sqlite"));
+    let mut history = CheckpointHistory::open(&directory.path().join("destination.sqlite"));
     let authority = fixture_authority().verifying_key();
     let trusted_source = SigningKey::from_bytes(&[0x41; 32]).verifying_key();
     let other_source = SigningKey::from_bytes(&[0x42; 32]).verifying_key();
@@ -481,7 +499,7 @@ fn handoff_requires_an_independent_source_pin() {
 #[test]
 fn handoff_source_pin_belongs_to_the_requested_recovery_authority() {
     let directory = tempfile::tempdir().unwrap();
-    let history = CheckpointHistory::open(&directory.path().join("destination.sqlite"));
+    let mut history = CheckpointHistory::open(&directory.path().join("destination.sqlite"));
     let authority = fixture_authority().verifying_key();
     let other_authority =
         synthetic_sender_authority(&format!("{}vote", "zoo ".repeat(23))).verifying_key();
@@ -521,7 +539,7 @@ fn checkpoint_handoff_uses_the_source_pin_in_reopened_history() {
     let trusted_source = source_signer.verifying_key();
     let other_source = SigningKey::from_bytes(&[0x42; 32]).verifying_key();
     let trusted_revision = {
-        let history = CheckpointHistory::open(&destination_path);
+        let mut history = CheckpointHistory::open(&destination_path);
         let pin = TrustedSourcePin::for_source(authority, &trusted_source);
         history.provision_source_pin(&pin).unwrap()
     };
@@ -605,7 +623,7 @@ fn withdrawing_a_source_pin_invalidates_a_pending_checkpoint_handoff() {
         CheckpointHandoff::issue(receiver.request().unwrap(), &origin, &source_signer).unwrap();
     let response = handoff.to_bytes_with_checkpoint(&checkpoint).unwrap();
 
-    let writer = CheckpointHistory::open(&destination_path);
+    let mut writer = CheckpointHistory::open(&destination_path);
     let removed = writer
         .0
         .execute(
@@ -658,7 +676,7 @@ fn reinstating_a_source_pin_requires_a_new_checkpoint_handoff() {
         CheckpointHandoff::issue(receiver.request().unwrap(), &origin, &source_signer).unwrap();
     let old_response = old_handoff.to_bytes_with_checkpoint(&checkpoint).unwrap();
 
-    let writer = CheckpointHistory::open(&destination_path);
+    let mut writer = CheckpointHistory::open(&destination_path);
     let removed = writer
         .0
         .execute(
@@ -713,7 +731,7 @@ fn replacing_checkpoint_history_requires_a_new_handoff() {
     let directory = tempfile::tempdir().unwrap();
     let destination_path = directory.path().join("destination.sqlite");
     let mut origin = CheckpointHistory::open(&directory.path().join("source.sqlite"));
-    let destination = CheckpointHistory::open(&destination_path);
+    let mut destination = CheckpointHistory::open(&destination_path);
     let authority = fixture_authority().verifying_key();
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
     let trusted_source = source_signer.verifying_key();
@@ -801,7 +819,7 @@ fn interrupted_source_pin_reinstatement_requires_a_matching_retry() {
     let directory = tempfile::tempdir().unwrap();
     let destination_path = directory.path().join("destination.sqlite");
     let retained_path = directory.path().join(RETAINED_PINS_FILE_NAME);
-    let destination = CheckpointHistory::open(&destination_path);
+    let mut destination = CheckpointHistory::open(&destination_path);
     destination
         .0
         .execute_batch("PRAGMA journal_mode = DELETE")
@@ -859,12 +877,23 @@ fn interrupted_source_pin_reinstatement_requires_a_matching_retry() {
         Err(HandoffStartError::SourcePinRevisionMismatch)
     ));
 
+    let other_authority =
+        synthetic_sender_authority(&format!("{}vote", "zoo ".repeat(23))).verifying_key();
+    let other_pin = TrustedSourcePin::for_source(other_authority, &trusted_source);
+    let mut other_writer = CheckpointHistory::open(&destination_path);
+    let other_revision = other_writer.provision_source_pin(&other_pin).unwrap();
+    assert!(retained.remember(&other_revision).unwrap());
+    drop(other_writer);
+
     let (retry, repaired) = destination
         .stage_source_pin_reinstatement(&pin, &retained)
         .unwrap()
         .expect("retry can reuse the retained revision");
     assert!(repaired == trusted_revision);
     retry.commit().unwrap();
+    let other_stored = CheckpointHistory::read_source_pin(&destination.0, other_authority).unwrap();
+    assert!(other_stored.as_ref() == Some(&other_revision));
+    assert!(retained.read(other_authority).unwrap().as_ref() == Some(&other_revision));
     let receiver = HandoffReceiver::start_from_history(
         &destination,
         authority,
@@ -912,7 +941,7 @@ fn restored_history_rejects_an_older_source_pin_at_handoff_start_and_receipt() {
     let (_, checkpoint) = shared_revocation_checkpoint();
     assert_eq!(origin.remember(&authority, &checkpoint), Ok(true));
 
-    let destination = CheckpointHistory::open(&destination_path);
+    let mut destination = CheckpointHistory::open(&destination_path);
     let previous_revision = destination.provision_source_pin(&pin).unwrap();
     assert!(retained.remember(&previous_revision).unwrap());
     let started_at = Instant::now();
