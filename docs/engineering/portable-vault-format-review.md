@@ -1019,8 +1019,25 @@ authority check or comparing the generation alone failed the test.
 
 After replacement, the old signed reply leaves history empty and
 the old key cannot start a fresh handoff. The replacement key can
-complete a handoff. The fixture takes the new pin as trusted input.
-How a user authorises it remains open.
+complete a handoff.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
+### Recovery authority authorisation for a replacement key
+
+The host fixture verifies a recovery authority signature before
+staging a different source key. The signed message has a dedicated
+context and binds the history database identity, recovery authority,
+previous pin generation and both thumbprints.
+
+The test rejects a missing signature, a signature from the source
+key, a substituted thumbprint and authorisations for another database
+or an older revision. A signature for the exact revision lets the
+replacement commit. Skipping verification or omitting the database
+identity, previous generation or replacement thumbprint failed the
+test.
+
+The fixture uses synthetic recovery authority keys. How a user
+authorises a replacement and how the proof is delivered remain open.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
 ### Shared sender signature vector
