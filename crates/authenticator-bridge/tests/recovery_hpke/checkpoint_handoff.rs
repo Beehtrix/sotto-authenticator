@@ -16,6 +16,8 @@ use super::{
 };
 
 const HANDOFF_CONTEXT: &[u8] = b"sotto synthetic revocation checkpoint handoff v1";
+const SOURCE_PIN_REPLACEMENT_CONTEXT: &[u8] =
+    b"sotto synthetic checkpoint handoff source replacement v1";
 const HANDOFF_REQUEST_BYTES: usize = 32 + 32;
 const HANDOFF_RESPONSE_BYTES: usize = 8 + 32 + 64;
 const MAX_HANDOFF_REVOKED_SENDERS: u8 = 64;
@@ -172,11 +174,26 @@ impl CheckpointHistory {
         &mut self,
         previous: &StoredSourcePin,
         replacement: &TrustedSourcePin,
+        authorisation: Option<&Signature>,
         retained: &RetainedPinRevisions,
     ) -> rusqlite::Result<Option<(Transaction<'_>, StoredSourcePin)>> {
         let authority = previous.pin.authority;
         if replacement.authority != authority {
             return Ok(None);
+        }
+        if *replacement != previous.pin {
+            let Some(authorisation) = authorisation else {
+                return Ok(None);
+            };
+            if authority
+                .verify_strict(
+                    &source_pin_replacement_transcript(previous, replacement),
+                    authorisation,
+                )
+                .is_err()
+            {
+                return Ok(None);
+            }
         }
         let tx = self
             .0
@@ -454,6 +471,22 @@ impl CheckpointHandoff {
         }
         Ok(())
     }
+}
+
+fn source_pin_replacement_transcript(
+    previous: &StoredSourcePin,
+    replacement: &TrustedSourcePin,
+) -> Vec<u8> {
+    [
+        SOURCE_PIN_REPLACEMENT_CONTEXT,
+        previous.pin.authority.as_bytes(),
+        &previous.database_identity,
+        &previous.generation.to_be_bytes(),
+        &previous.pin.thumbprint,
+        replacement.authority.as_bytes(),
+        &replacement.thumbprint,
+    ]
+    .concat()
 }
 
 fn handoff_transcript(request: &HandoffRequest, checkpoint: CheckpointIdentity) -> Vec<u8> {
@@ -896,7 +929,7 @@ fn interrupted_source_pin_reinstatement_requires_a_matching_retry() {
         .expect("revision before retry");
     assert!(stale_revision == previous);
     let (retry, repaired) = destination
-        .stage_source_pin_change(&previous, &previous.pin, &retained)
+        .stage_source_pin_change(&previous, &previous.pin, None, &retained)
         .unwrap()
         .expect("retry can reuse the retained revision");
     assert!(repaired == trusted_revision);
@@ -914,7 +947,7 @@ fn interrupted_source_pin_reinstatement_requires_a_matching_retry() {
     .unwrap();
     assert!(
         stale_writer
-            .stage_source_pin_change(&stale_revision, &stale_revision.pin, &retained)
+            .stage_source_pin_change(&stale_revision, &stale_revision.pin, None, &retained)
             .unwrap()
             .is_none(),
         "a retry based on the earlier revision must leave the completed retry alone"
@@ -946,7 +979,7 @@ fn interrupt_source_pin_reinstatement_writer() {
         .unwrap()
         .expect("revision before reinstatement");
     let (staged, expected) = destination
-        .stage_source_pin_change(&previous, &previous.pin, &retained)
+        .stage_source_pin_change(&previous, &previous.pin, None, &retained)
         .unwrap()
         .expect("staged source pin reinstatement");
     assert!(retained.read(authority).unwrap().as_ref() == Some(&expected));
@@ -956,13 +989,111 @@ fn interrupt_source_pin_reinstatement_writer() {
 }
 
 #[test]
+fn source_key_replacement_requires_authorisation_for_the_exact_revision() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut destination = CheckpointHistory::open(&directory.path().join("destination.sqlite"));
+    let retained =
+        RetainedPinRevisions::open(&directory.path().join(RETAINED_PINS_FILE_NAME)).unwrap();
+    let authority_signer = fixture_authority();
+    let authority = authority_signer.verifying_key();
+    let source_signer = SigningKey::from_bytes(&[0x41; 32]);
+    let new_signer = SigningKey::from_bytes(&[0x42; 32]);
+    let other_signer = SigningKey::from_bytes(&[0x43; 32]);
+    let original = TrustedSourcePin::for_source(authority, &source_signer.verifying_key());
+    let replacement = TrustedSourcePin::for_source(authority, &new_signer.verifying_key());
+    let different_pin = TrustedSourcePin::for_source(authority, &other_signer.verifying_key());
+    let previous = destination.provision_source_pin(&original).unwrap();
+    assert!(retained.remember(&previous).unwrap());
+
+    let transcript = source_pin_replacement_transcript(&previous, &replacement);
+    let authorisation = authority_signer.sign(&transcript);
+    let source_signature = source_signer.sign(&transcript);
+    let mut other_history = CheckpointHistory::open(&directory.path().join("other.sqlite"));
+    let other_revision = other_history.provision_source_pin(&original).unwrap();
+    let other_history_signature = authority_signer.sign(&source_pin_replacement_transcript(
+        &other_revision,
+        &replacement,
+    ));
+    let different_revision = StoredSourcePin {
+        database_identity: previous.database_identity,
+        generation: previous.generation,
+        pin: different_pin,
+    };
+    let different_pin_signature = authority_signer.sign(&source_pin_replacement_transcript(
+        &different_revision,
+        &replacement,
+    ));
+
+    for (pin, signature, reason) in [
+        (&replacement, None, "missing authority signature"),
+        (
+            &replacement,
+            Some(&source_signature),
+            "signature from the source key",
+        ),
+        (
+            &different_pin,
+            Some(&authorisation),
+            "changed replacement thumbprint",
+        ),
+        (
+            &replacement,
+            Some(&other_history_signature),
+            "authorisation for another history database",
+        ),
+        (
+            &replacement,
+            Some(&different_pin_signature),
+            "authorisation for another previous thumbprint",
+        ),
+    ] {
+        assert!(
+            destination
+                .stage_source_pin_change(&previous, pin, signature, &retained)
+                .unwrap()
+                .is_none(),
+            "{reason} must block the source pin replacement"
+        );
+    }
+    let (reinstatement, current) = destination
+        .stage_source_pin_change(&previous, &original, None, &retained)
+        .unwrap()
+        .expect("staged reinstatement");
+    reinstatement.commit().unwrap();
+    assert!(
+        destination
+            .stage_source_pin_change(&current, &replacement, Some(&authorisation), &retained)
+            .unwrap()
+            .is_none(),
+        "authorisation for the previous generation must block the source pin replacement"
+    );
+    assert!(retained.read(authority).unwrap().as_ref() == Some(&current));
+
+    let fresh_authorisation =
+        authority_signer.sign(&source_pin_replacement_transcript(&current, &replacement));
+    let (change, revised) = destination
+        .stage_source_pin_change(
+            &current,
+            &replacement,
+            Some(&fresh_authorisation),
+            &retained,
+        )
+        .unwrap()
+        .expect("authorised source pin replacement");
+    change.commit().unwrap();
+    assert!(revised.pin == replacement);
+    assert!(retained.read(authority).unwrap().as_ref() == Some(&revised));
+}
+
+#[test]
 fn replacing_a_source_key_requires_the_retained_replacement() {
     let directory = tempfile::tempdir().unwrap();
     let mut origin = CheckpointHistory::open(&directory.path().join("source.sqlite"));
     let mut destination = CheckpointHistory::open(&directory.path().join("destination.sqlite"));
     let retained =
         RetainedPinRevisions::open(&directory.path().join(RETAINED_PINS_FILE_NAME)).unwrap();
-    let authority = fixture_authority().verifying_key();
+    let authority_signer = fixture_authority();
+    let authority = authority_signer.verifying_key();
     let original_signer = SigningKey::from_bytes(&[0x41; 32]);
     let original_source = original_signer.verifying_key();
     let replacement_signer = SigningKey::from_bytes(&[0x42; 32]);
@@ -971,6 +1102,10 @@ fn replacing_a_source_key_requires_the_retained_replacement() {
     let replacement_pin = TrustedSourcePin::for_source(authority, &replacement_source);
     let previous = destination.provision_source_pin(&original_pin).unwrap();
     assert!(retained.remember(&previous).unwrap());
+    let authorisation = authority_signer.sign(&source_pin_replacement_transcript(
+        &previous,
+        &replacement_pin,
+    ));
     let (_, checkpoint) = shared_revocation_checkpoint();
     assert_eq!(origin.remember(&authority, &checkpoint), Ok(true));
 
@@ -993,15 +1128,17 @@ fn replacing_a_source_key_requires_the_retained_replacement() {
     let other_authority =
         synthetic_sender_authority(&format!("{}vote", "zoo ".repeat(23))).verifying_key();
     let other_pin = TrustedSourcePin::for_source(other_authority, &replacement_source);
+    let other_authorisation =
+        authority_signer.sign(&source_pin_replacement_transcript(&previous, &other_pin));
     assert!(
         destination
-            .stage_source_pin_change(&previous, &other_pin, &retained)
+            .stage_source_pin_change(&previous, &other_pin, Some(&other_authorisation), &retained)
             .unwrap()
             .is_none(),
         "the replacement must belong to the same recovery authority"
     );
     let (staged, replacement_revision) = destination
-        .stage_source_pin_change(&previous, &replacement_pin, &retained)
+        .stage_source_pin_change(&previous, &replacement_pin, Some(&authorisation), &retained)
         .unwrap()
         .expect("staged replacement source pin");
     assert!(replacement_revision.pin == replacement_pin);
@@ -1010,13 +1147,13 @@ fn replacing_a_source_key_requires_the_retained_replacement() {
 
     assert!(
         destination
-            .stage_source_pin_change(&previous, &original_pin, &retained)
+            .stage_source_pin_change(&previous, &original_pin, None, &retained)
             .unwrap()
             .is_none(),
         "a retry must use the retained replacement thumbprint"
     );
     let (retry, repaired) = destination
-        .stage_source_pin_change(&previous, &replacement_pin, &retained)
+        .stage_source_pin_change(&previous, &replacement_pin, Some(&authorisation), &retained)
         .unwrap()
         .expect("retry can reuse the retained replacement");
     assert!(repaired == replacement_revision);
@@ -1108,7 +1245,7 @@ fn restored_history_rejects_an_older_source_pin_at_handoff_start_and_receipt() {
 
     let mut destination = CheckpointHistory::open(&destination_path);
     let (reinstatement, newer_revision) = destination
-        .stage_source_pin_change(&previous_revision, &previous_revision.pin, &retained)
+        .stage_source_pin_change(&previous_revision, &previous_revision.pin, None, &retained)
         .unwrap()
         .expect("staged source pin reinstatement");
     reinstatement.commit().unwrap();
