@@ -1,9 +1,12 @@
 //! Synthetic handoff from an available device with an independently trusted signing key.
 
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 
 use super::super::sender_thumbprint;
 use super::{
@@ -61,6 +64,66 @@ struct StoredSourcePin {
     pin: TrustedSourcePin,
 }
 
+impl StoredSourcePin {
+    fn from_row(row: &Row<'_>, authority: VerifyingKey) -> rusqlite::Result<Self> {
+        Ok(Self {
+            database_identity: row.get(0)?,
+            generation: row.get(1)?,
+            pin: TrustedSourcePin {
+                authority,
+                thumbprint: row.get(2)?,
+            },
+        })
+    }
+}
+
+struct RetainedPinRevisions(Connection);
+
+impl RetainedPinRevisions {
+    fn open(path: &Path) -> rusqlite::Result<Self> {
+        let connection = Connection::open(path)?;
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS retained_handoff_pins (
+                 authority BLOB NOT NULL PRIMARY KEY CHECK (length(authority) = 32),
+                 database_identity BLOB NOT NULL CHECK (length(database_identity) = 32),
+                 generation INTEGER NOT NULL,
+                 thumbprint BLOB NOT NULL CHECK (length(thumbprint) = 32)
+             ) STRICT;",
+        )?;
+        Ok(Self(connection))
+    }
+
+    fn remember(&self, revision: &StoredSourcePin) -> rusqlite::Result<bool> {
+        let changed = self.0.execute(
+            "INSERT INTO retained_handoff_pins (authority, database_identity, generation, thumbprint)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(authority) DO UPDATE SET
+                 generation = excluded.generation,
+                 thumbprint = excluded.thumbprint
+             WHERE retained_handoff_pins.database_identity = excluded.database_identity
+                 AND retained_handoff_pins.generation < excluded.generation",
+            params![
+                revision.pin.authority.as_bytes(),
+                revision.database_identity,
+                revision.generation,
+                revision.pin.thumbprint
+            ],
+        )?;
+        Ok(changed == 1)
+    }
+
+    fn read(&self, authority: VerifyingKey) -> rusqlite::Result<Option<StoredSourcePin>> {
+        self.0
+            .query_row(
+                "SELECT database_identity, generation, thumbprint
+                 FROM retained_handoff_pins WHERE authority = ?1",
+                params![authority.as_bytes()],
+                |row| StoredSourcePin::from_row(row, authority),
+            )
+            .optional()
+    }
+}
+
 impl CheckpointHistory {
     fn provision_source_pin(&self, pin: &TrustedSourcePin) -> rusqlite::Result<StoredSourcePin> {
         self.0.query_row(
@@ -89,16 +152,7 @@ impl CheckpointHistory {
                  CROSS JOIN checkpoint_history_identity AS history
                  WHERE source.authority = ?1 AND history.singleton = 1",
                 params![authority.as_bytes()],
-                |row| {
-                    Ok(StoredSourcePin {
-                        database_identity: row.get(0)?,
-                        generation: row.get(1)?,
-                        pin: TrustedSourcePin {
-                            authority,
-                            thumbprint: row.get(2)?,
-                        },
-                    })
-                },
+                |row| StoredSourcePin::from_row(row, authority),
             )
             .optional()
     }
@@ -706,6 +760,8 @@ fn restored_history_rejects_an_older_source_pin_at_handoff_start_and_receipt() {
     let directory = tempfile::tempdir().unwrap();
     let destination_path = directory.path().join("destination.sqlite");
     let snapshot_path = directory.path().join("snapshot.sqlite");
+    let retained_path = directory.path().join("retained-pins.sqlite");
+    let retained = RetainedPinRevisions::open(&retained_path).unwrap();
     let authority = fixture_authority().verifying_key();
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
     let trusted_source = source_signer.verifying_key();
@@ -716,6 +772,7 @@ fn restored_history_rejects_an_older_source_pin_at_handoff_start_and_receipt() {
 
     let destination = CheckpointHistory::open(&destination_path);
     let previous_revision = destination.provision_source_pin(&pin).unwrap();
+    assert!(retained.remember(&previous_revision).unwrap());
     let started_at = Instant::now();
     let expires_at = started_at + Duration::from_secs(60);
     let mut pending = HandoffReceiver::start_from_history(
@@ -741,25 +798,34 @@ fn restored_history_rejects_an_older_source_pin_at_handoff_start_and_receipt() {
         )
         .unwrap();
     assert_eq!(removed, 1);
-    let trusted_revision = destination.provision_source_pin(&pin).unwrap();
+    let newer_revision = destination.provision_source_pin(&pin).unwrap();
     assert_eq!(
-        trusted_revision.database_identity,
+        newer_revision.database_identity,
         previous_revision.database_identity
     );
-    assert!(trusted_revision.generation > previous_revision.generation);
-    assert!(trusted_revision.pin == previous_revision.pin);
+    assert!(newer_revision.generation > previous_revision.generation);
+    assert!(newer_revision.pin == previous_revision.pin);
+    assert!(retained.remember(&newer_revision).unwrap());
     let receiver = HandoffReceiver::start_from_history(
         &destination,
         authority,
-        &trusted_revision,
+        &newer_revision,
         trusted_source,
         expires_at,
     )
     .unwrap();
     assert!(receiver.request().is_some());
     drop(destination);
+    drop(retained);
 
     std::fs::copy(&snapshot_path, &destination_path).unwrap();
+    let retained = RetainedPinRevisions::open(&retained_path).unwrap();
+    assert!(!retained.remember(&previous_revision).unwrap());
+    let trusted_revision = retained
+        .read(authority)
+        .unwrap()
+        .expect("retained source pin revision");
+    assert!(trusted_revision == newer_revision);
     let mut restored = CheckpointHistory::open(&destination_path);
     assert!(matches!(
         HandoffReceiver::start_from_history(
