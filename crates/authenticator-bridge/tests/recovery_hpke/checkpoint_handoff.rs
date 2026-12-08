@@ -8,7 +8,7 @@ use std::{
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 
-use super::super::sender_thumbprint;
+use super::super::{hex, sender_thumbprint};
 use super::{
     fixture_authority, run_writer, shared_revocation_checkpoint, signed_at,
     synthetic_sender_authority, CheckpointError, CheckpointHistory, CheckpointIdentity,
@@ -1036,6 +1036,49 @@ fn interrupt_source_pin_reinstatement_writer() {
     staged.cache_flush().unwrap();
     // Exit with dirty pages flushed so the parent must recover the previous history revision.
     std::process::exit(INTERRUPTED_EXIT);
+}
+
+#[test]
+fn source_key_replacement_authorisation_matches_the_public_vector() {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Vector {
+        authority_public_key: String,
+        database_identity: String,
+        previous_generation: String,
+        previous_thumbprint: String,
+        replacement_thumbprint: String,
+        message: String,
+    }
+
+    let vector: Vector = serde_json::from_str(include_str!(
+        "../../../../scripts/fixtures/recovery-source-replacement-authorisation.json"
+    ))
+    .unwrap();
+    let authority =
+        VerifyingKey::from_bytes(&hex(&vector.authority_public_key).try_into().unwrap()).unwrap();
+    let previous = StoredSourcePin {
+        database_identity: hex(&vector.database_identity).try_into().unwrap(),
+        generation: vector.previous_generation.parse().unwrap(),
+        pin: TrustedSourcePin {
+            authority,
+            thumbprint: hex(&vector.previous_thumbprint).try_into().unwrap(),
+        },
+    };
+    let message = hex(&vector.message);
+    let replacement = SourcePinReplacement::from_bytes(&message).unwrap();
+    assert_eq!(replacement.pin.authority, authority);
+    assert_eq!(
+        replacement.pin.thumbprint.as_slice(),
+        hex(&vector.replacement_thumbprint)
+    );
+    assert_eq!(replacement.to_bytes().as_slice(), message);
+    authority
+        .verify_strict(
+            &source_pin_replacement_transcript(&previous, &replacement.pin),
+            &replacement.authorisation,
+        )
+        .unwrap();
 }
 
 #[test]
