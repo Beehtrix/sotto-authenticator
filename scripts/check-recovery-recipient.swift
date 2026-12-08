@@ -346,6 +346,77 @@ private func checkRevocationCheckpoint() throws {
     print("Verified the revocation checkpoint and rejected changes to its sequence and sender list.")
 }
 
+private struct SourceReplacementAuthorisationVector: Decodable {
+    let authorityPublicKey: String
+    let databaseIdentity: String
+    let previousGeneration: String
+    let previousThumbprint: String
+    let replacementThumbprint: String
+    let message: String
+}
+
+private func checkSourceReplacementAuthorisation() throws {
+    let url = fixtures.appendingPathComponent("recovery-source-replacement-authorisation.json")
+    let vector = try JSONDecoder().decode(SourceReplacementAuthorisationVector.self, from: Data(contentsOf: url))
+    guard let generation = Int64(vector.previousGeneration), generation > 0 else {
+        preconditionFailure("Expected a positive source pin generation in the fixture.")
+    }
+
+    let authorityBytes = hexBytes(vector.authorityPublicKey)
+    let database = hexBytes(vector.databaseIdentity)
+    let previous = hexBytes(vector.previousThumbprint)
+    let replacement = hexBytes(vector.replacementThumbprint)
+    let message = hexBytes(vector.message)
+    precondition(
+        [authorityBytes, database, previous, replacement].allSatisfy { $0.count == 32 },
+        "Expected 32-byte keys, database identity and thumbprints."
+    )
+    precondition(message.count == 128, "Expected a 128-byte source key replacement message.")
+    precondition(message.prefix(32) == authorityBytes, "Unexpected authority in the message.")
+    precondition(message.dropFirst(32).prefix(32) == replacement, "Unexpected replacement thumbprint in the message.")
+    let signature = message.suffix(64)
+    let authority = try Curve25519.Signing.PublicKey(rawRepresentation: authorityBytes)
+
+    func verifies(database: Data, generation: Int64, previous: Data, replacement: Data) -> Bool {
+        var transcript = Data("sotto synthetic checkpoint handoff source replacement v1".utf8)
+        transcript.append(authorityBytes)
+        transcript.append(database)
+        withUnsafeBytes(of: generation.bigEndian) { transcript.append(contentsOf: $0) }
+        transcript.append(previous)
+        transcript.append(authorityBytes)
+        transcript.append(replacement)
+        return authority.isValidSignature(signature, for: transcript)
+    }
+
+    func changed(_ bytes: Data) -> Data {
+        var copy = bytes
+        copy[copy.startIndex] ^= 1
+        return copy
+    }
+
+    precondition(
+        verifies(database: database, generation: generation, previous: previous, replacement: replacement),
+        "The source key replacement authorisation must verify."
+    )
+    precondition(
+        !verifies(database: changed(database), generation: generation, previous: previous, replacement: replacement),
+        "A changed database identity must fail."
+    )
+    precondition(
+        !verifies(database: database, generation: generation - 1, previous: previous, replacement: replacement),
+        "A changed generation must fail."
+    )
+    precondition(
+        !verifies(database: database, generation: generation, previous: changed(previous), replacement: replacement),
+        "A changed previous thumbprint must fail."
+    )
+    precondition(
+        !verifies(database: database, generation: generation, previous: previous, replacement: changed(replacement)),
+        "A changed replacement thumbprint must fail."
+    )
+    print("Verified the source key replacement authorisation with CryptoKit and rejected changes to its signed fields.")
+}
+
 private func checkPublishedVectors() throws {
     // Public RFC 9180 Appendix A.2 vectors, using the first message of each mode.
     let fixtureURL = fixtures.appendingPathComponent("hpke-x25519-chacha20.json")
@@ -397,3 +468,4 @@ try runProbe()
 try checkPublishedVectors()
 try checkAndroidKeystoreSignature()
 try checkRevocationCheckpoint()
+try checkSourceReplacementAuthorisation()
