@@ -1062,16 +1062,20 @@ The public fixture contains a synthetic authority public key, both
 thumbprints, a database identity, a pin generation and the signed
 replacement message. Node produced the signature and independently
 verifies it with its own encoding of the signed fields. Rust decodes
-the message, reproduces its bytes and verifies the signature.
+the message, reproduces its bytes and verifies the signature. Swift
+checks the message length and its two public fields, then rebuilds
+the signed input and verifies the signature with CryptoKit.
 
 The generation is larger than JavaScript's safe integer range and
 is encoded as an eight-byte big-endian integer. Changing the byte
-order in either implementation failed its check. Node also rejects
-changes to the database identity, generation or either thumbprint.
-The host workflow runs both checks.
+order in any of the three implementations failed its check. Node and
+Swift also reject changes to the database identity, generation or either
+thumbprint. Verify runs the Node and Rust checks on the host and the
+Swift check in the macOS mobile release job.
 [Public vector](../../scripts/fixtures/recovery-source-replacement-authorisation.json) ·
 [Node check](../../scripts/check-recovery-source-replacement-authorisation.mjs) ·
-[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs) ·
+[Swift check](../../scripts/check-recovery-recipient.swift)
 
 ### Shared sender signature vector
 
