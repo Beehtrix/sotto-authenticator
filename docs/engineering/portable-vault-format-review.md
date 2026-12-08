@@ -928,8 +928,24 @@ the old response to write, and replacing the identity on reopen broke
 the stability check.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
-The fixture covers independently created replacements. Rollback and
-restoring a copy of the original database still need review.
+### Retained source pin revision after restoring history
+
+The host fixture returns a pin revision when a trusted source is
+provisioned. The caller retains that revision outside SQLite and
+supplies it when starting a handoff. The receiver checks the database
+identity, authority, thumbprint and generation before issuing a
+challenge.
+
+The test retains a newer revision in memory, then restores the
+original SQLite snapshot. The restored database has the same identity
+and thumbprint, with an older pin generation. The receiver refuses
+to start a handoff. Skipping the generation comparison allowed the
+restored copy to start one and failed the test.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
+The fixture checks the retained revision at startup. Durable
+independent storage, changes to that revision during a pending
+handoff and rollback with the same pin revision still need review.
 
 ### Shared sender signature vector
 
