@@ -1506,6 +1506,74 @@ fn restored_history_rejects_an_older_source_pin_at_handoff_start_and_receipt() {
 }
 
 #[test]
+fn competing_authorised_replacement_cannot_displace_the_retained_pin() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("destination.sqlite");
+    let mut history = CheckpointHistory::open(&path);
+    let mut competing_writer = CheckpointHistory::open(&path);
+    let retained =
+        RetainedPinRevisions::open(&directory.path().join(RETAINED_PINS_FILE_NAME)).unwrap();
+    let authority_signer = fixture_authority();
+    let authority = authority_signer.verifying_key();
+    let original_source = SigningKey::from_bytes(&[0x41; 32]).verifying_key();
+    let original_pin = TrustedSourcePin::for_source(authority, &original_source);
+    let previous = history.provision_source_pin(&original_pin).unwrap();
+    assert!(retained.remember(&previous).unwrap());
+    let observed = CheckpointHistory::read_source_pin(&competing_writer.0, authority)
+        .unwrap()
+        .expect("competing writer observed the original pin");
+
+    let signed_replacement = |source_key| {
+        let pin = TrustedSourcePin::for_source(authority, &source_key);
+        SourcePinReplacement {
+            pin,
+            authorisation: authority_signer
+                .sign(&source_pin_replacement_transcript(&previous, &pin)),
+        }
+        .to_bytes()
+    };
+    let first_source = SigningKey::from_bytes(&[0x42; 32]).verifying_key();
+    let competing_source = SigningKey::from_bytes(&[0x43; 32]).verifying_key();
+    let first_message = signed_replacement(first_source);
+    let competing_message = signed_replacement(competing_source);
+
+    let (staged, first_revision) = history
+        .stage_source_pin_replacement(&previous, &first_message, &retained)
+        .unwrap()
+        .expect("the first replacement can stage");
+    staged.rollback().unwrap();
+
+    assert!(
+        competing_writer
+            .stage_source_pin_replacement(&observed, &competing_message, &retained)
+            .unwrap()
+            .is_none(),
+        "an authorisation for a different source key must leave the retained pin alone"
+    );
+    assert!(retained.read(authority).unwrap().as_ref() == Some(&first_revision));
+    assert!(
+        CheckpointHistory::read_source_pin(&competing_writer.0, authority)
+            .unwrap()
+            .as_ref()
+            == Some(&previous)
+    );
+
+    let (retry, repaired) = competing_writer
+        .stage_source_pin_replacement(&observed, &first_message, &retained)
+        .unwrap()
+        .expect("another connection can retry the exact replacement");
+    assert!(repaired == first_revision);
+    retry.commit().unwrap();
+    assert!(
+        CheckpointHistory::read_source_pin(&history.0, authority)
+            .unwrap()
+            .as_ref()
+            == Some(&first_revision)
+    );
+    assert!(retained.read(authority).unwrap().as_ref() == Some(&first_revision));
+}
+
+#[test]
 fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
     let directory = tempfile::tempdir().unwrap();
     let source_path = directory.path().join("source.sqlite");

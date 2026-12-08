@@ -1063,6 +1063,21 @@ The byte layout belongs to the host fixture. Production transport
 remains open.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
+### Competing signed source key replacements
+
+Two SQLite connections read the same source pin revision. Both
+replacement messages have valid recovery authority signatures for
+that revision and name different replacement keys. The first writer
+saves its replacement in the retained store, then rolls back the
+history transaction.
+
+The second writer rejects the different replacement and both stores
+keep their existing revisions. That connection can commit a retry
+with the first signed message. The two stores then agree on the
+first replacement. Letting a valid signature and matching generation
+stand in for a matching thumbprint failed only the new test.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
 ### Shared source key replacement authorisation vector
 
 The public fixture contains a synthetic authority public key, both
