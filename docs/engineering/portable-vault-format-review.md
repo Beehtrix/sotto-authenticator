@@ -1056,6 +1056,23 @@ The byte layout belongs to the host fixture. Production transport
 remains open.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
+### Shared source key replacement authorisation vector
+
+The public fixture contains a synthetic authority public key, both
+thumbprints, a database identity, a pin generation and the signed
+replacement message. Node produced the signature and independently
+verifies it with its own encoding of the signed fields. Rust decodes
+the message, reproduces its bytes and verifies the signature.
+
+The generation is larger than JavaScript's safe integer range and
+is encoded as an eight-byte big-endian integer. Changing the byte
+order in either implementation failed its check. Node also rejects
+changes to the database identity, generation or either thumbprint.
+The host workflow runs both checks.
+[Public vector](../../scripts/fixtures/recovery-source-replacement-authorisation.json) ·
+[Node check](../../scripts/check-recovery-source-replacement-authorisation.mjs) ·
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
