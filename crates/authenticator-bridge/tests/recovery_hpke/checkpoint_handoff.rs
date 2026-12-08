@@ -10,14 +10,16 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, Transact
 
 use super::super::sender_thumbprint;
 use super::{
-    fixture_authority, shared_revocation_checkpoint, signed_at, synthetic_sender_authority,
-    CheckpointError, CheckpointHistory, CheckpointIdentity, SignedRevocationCheckpoint,
+    fixture_authority, run_writer, shared_revocation_checkpoint, signed_at,
+    synthetic_sender_authority, CheckpointError, CheckpointHistory, CheckpointIdentity,
+    SignedRevocationCheckpoint, CHILD_DATABASE, INTERRUPTED_EXIT,
 };
 
 const HANDOFF_CONTEXT: &[u8] = b"sotto synthetic revocation checkpoint handoff v1";
 const HANDOFF_REQUEST_BYTES: usize = 32 + 32;
 const HANDOFF_RESPONSE_BYTES: usize = 8 + 32 + 64;
 const MAX_HANDOFF_REVOKED_SENDERS: u8 = 64;
+const RETAINED_PINS_FILE_NAME: &str = "retained-pins.sqlite";
 
 struct HandoffRequest {
     authority: VerifyingKey,
@@ -798,8 +800,12 @@ fn replacing_checkpoint_history_requires_a_new_handoff() {
 fn interrupted_source_pin_reinstatement_requires_a_matching_retry() {
     let directory = tempfile::tempdir().unwrap();
     let destination_path = directory.path().join("destination.sqlite");
-    let retained_path = directory.path().join("retained-pins.sqlite");
-    let mut destination = CheckpointHistory::open(&destination_path);
+    let retained_path = directory.path().join(RETAINED_PINS_FILE_NAME);
+    let destination = CheckpointHistory::open(&destination_path);
+    destination
+        .0
+        .execute_batch("PRAGMA journal_mode = DELETE")
+        .unwrap();
     let retained = RetainedPinRevisions::open(&retained_path).unwrap();
     let authority = fixture_authority().verifying_key();
     let trusted_source = SigningKey::from_bytes(&[0x41; 32]).verifying_key();
@@ -807,24 +813,40 @@ fn interrupted_source_pin_reinstatement_requires_a_matching_retry() {
     let previous = destination.provision_source_pin(&pin).unwrap();
     assert!(retained.remember(&previous).unwrap());
 
-    let (staged, expected) = destination
-        .stage_source_pin_reinstatement(&pin, &retained)
-        .unwrap()
-        .expect("staged source pin reinstatement");
-    assert!(expected.generation > previous.generation);
-    drop(staged);
     drop(destination);
     drop(retained);
+
+    let writer = run_writer(
+        "checkpoint_history::handoff::interrupt_source_pin_reinstatement_writer",
+        &destination_path,
+    );
+    assert_eq!(
+        writer.status.code(),
+        Some(INTERRUPTED_EXIT),
+        "{}\n{}",
+        String::from_utf8_lossy(&writer.stdout),
+        String::from_utf8_lossy(&writer.stderr)
+    );
+    let journal_exists = destination_path.with_extension("sqlite-journal").is_file();
 
     let mut destination = CheckpointHistory::open(&destination_path);
     let retained = RetainedPinRevisions::open(&retained_path).unwrap();
     let stored = CheckpointHistory::read_source_pin(&destination.0, authority).unwrap();
     assert!(stored.as_ref() == Some(&previous));
+    assert!(
+        journal_exists,
+        "the interrupted history writer must leave a rollback journal"
+    );
     let trusted_revision = retained
         .read(authority)
         .unwrap()
         .expect("retained revision survived");
-    assert!(trusted_revision == expected);
+    assert_eq!(
+        trusted_revision.database_identity,
+        previous.database_identity
+    );
+    assert!(trusted_revision.pin == previous.pin);
+    assert!(trusted_revision.generation > previous.generation);
     let expires_at = Instant::now() + Duration::from_secs(60);
     assert!(matches!(
         HandoffReceiver::start_from_history(
@@ -855,11 +877,32 @@ fn interrupted_source_pin_reinstatement_requires_a_matching_retry() {
 }
 
 #[test]
+#[ignore = "child process for the interrupted source pin reinstatement test"]
+fn interrupt_source_pin_reinstatement_writer() {
+    let path = std::env::var_os(CHILD_DATABASE).expect("fixture history path");
+    let path = Path::new(&path);
+    let mut destination = CheckpointHistory::open(path);
+    let retained =
+        RetainedPinRevisions::open(&path.with_file_name(RETAINED_PINS_FILE_NAME)).unwrap();
+    let authority = fixture_authority().verifying_key();
+    let trusted_source = SigningKey::from_bytes(&[0x41; 32]).verifying_key();
+    let pin = TrustedSourcePin::for_source(authority, &trusted_source);
+    let (staged, expected) = destination
+        .stage_source_pin_reinstatement(&pin, &retained)
+        .unwrap()
+        .expect("staged source pin reinstatement");
+    assert!(retained.read(authority).unwrap().as_ref() == Some(&expected));
+    staged.cache_flush().unwrap();
+    // Exit with dirty pages flushed so the parent must recover the previous history revision.
+    std::process::exit(INTERRUPTED_EXIT);
+}
+
+#[test]
 fn restored_history_rejects_an_older_source_pin_at_handoff_start_and_receipt() {
     let directory = tempfile::tempdir().unwrap();
     let destination_path = directory.path().join("destination.sqlite");
     let snapshot_path = directory.path().join("snapshot.sqlite");
-    let retained_path = directory.path().join("retained-pins.sqlite");
+    let retained_path = directory.path().join(RETAINED_PINS_FILE_NAME);
     let retained = RetainedPinRevisions::open(&retained_path).unwrap();
     let authority = fixture_authority().verifying_key();
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
