@@ -1001,9 +1001,27 @@ stores retain the completed revision, and the receiver accepts the
 pending signed reply. The previous fixture tried to advance the
 revision again and failed the test.
 
-The host test uses SQLite rollback journal mode. Power loss and
-changes to a different source key for the same authority still need
-review.
+The host test uses SQLite rollback journal mode. Power loss still
+needs review.
+
+### Source key replacement during a handoff
+
+The host fixture accepts a separately trusted replacement pin for
+the same recovery authority. It checks the expected previous
+revision before staging the change and saves the retained revision
+before committing history.
+
+The test interrupts the history transaction after saving the
+replacement revision. A retry succeeds with that exact revision.
+The fixture rejects a pin for another authority and a retry with a
+different thumbprint at the retained generation. Removing the
+authority check or comparing the generation alone failed the test.
+
+After replacement, the old signed reply leaves history empty and
+the old key cannot start a fresh handoff. The replacement key can
+complete a handoff. The fixture takes the new pin as trusted input.
+How a user authorises it remains open.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
 ### Shared sender signature vector
 
