@@ -31,9 +31,13 @@ impl CheckpointHistory {
                      sequence BLOB NOT NULL CHECK (length(sequence) = 8),
                      digest BLOB NOT NULL CHECK (length(digest) = 32)
                  ) STRICT;
+                 CREATE TABLE IF NOT EXISTS trusted_handoff_source_generations (
+                     authority BLOB NOT NULL PRIMARY KEY CHECK (length(authority) = 32),
+                     generation INTEGER NOT NULL CHECK (generation > 0)
+                 ) STRICT;
                  CREATE TABLE IF NOT EXISTS trusted_handoff_sources (
-                     generation INTEGER PRIMARY KEY AUTOINCREMENT,
-                     authority BLOB NOT NULL UNIQUE CHECK (length(authority) = 32),
+                     authority BLOB NOT NULL PRIMARY KEY CHECK (length(authority) = 32),
+                     generation INTEGER NOT NULL CHECK (generation > 0),
                      thumbprint BLOB NOT NULL CHECK (length(thumbprint) = 32)
                  ) STRICT;
                  CREATE TABLE IF NOT EXISTS checkpoint_history_identity (
