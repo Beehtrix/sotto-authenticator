@@ -1011,11 +1011,18 @@ the same recovery authority. It checks the expected previous
 revision before staging the change and saves the retained revision
 before committing history.
 
-The test interrupts the history transaction after saving the
-replacement revision. A retry succeeds with that exact revision.
-The fixture rejects a pin for another authority and a retry with a
-different thumbprint at the retained generation. Removing the
-authority check or comparing the generation alone failed the test.
+A child writer stages the signed replacement, flushes uncommitted
+history pages and exits. On reopening, SQLite recovers the previous
+history pin and the retained store still holds the replacement. The
+receiver refuses a handoff while the revisions differ. Retrying the
+same signed message commits the exact retained revision.
+
+Committing in the child failed the rollback journal assertion. Removing
+the receiver's retained revision check failed the handoff start
+assertion. The fixture also rejects a pin for another authority and a
+retry with a different thumbprint at the retained generation. Removing
+the authority check or comparing the generation alone failed those
+assertions.
 
 After replacement, the old signed reply leaves history empty and
 the old key cannot start a fresh handoff. The replacement key can

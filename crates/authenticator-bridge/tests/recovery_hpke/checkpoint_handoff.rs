@@ -1,6 +1,7 @@
 //! Synthetic handoff from an available device with an independently trusted signing key.
 
 use std::{
+    fs,
     path::Path,
     time::{Duration, Instant},
 };
@@ -23,6 +24,7 @@ const HANDOFF_RESPONSE_BYTES: usize = 8 + 32 + 64;
 const SOURCE_PIN_REPLACEMENT_BYTES: usize = 32 + 32 + 64;
 const MAX_HANDOFF_REVOKED_SENDERS: u8 = 64;
 const RETAINED_PINS_FILE_NAME: &str = "retained-pins.sqlite";
+const SOURCE_PIN_REPLACEMENT_FILE_NAME: &str = "replacement.bin";
 
 struct HandoffRequest {
     authority: VerifyingKey,
@@ -1179,12 +1181,17 @@ fn source_key_replacement_requires_authorisation_for_the_exact_revision() {
 }
 
 #[test]
-fn replacing_a_source_key_requires_the_retained_replacement() {
+fn interrupted_source_key_replacement_requires_a_matching_retry() {
     let directory = tempfile::tempdir().unwrap();
+    let destination_path = directory.path().join("destination.sqlite");
+    let retained_path = directory.path().join(RETAINED_PINS_FILE_NAME);
     let mut origin = CheckpointHistory::open(&directory.path().join("source.sqlite"));
-    let mut destination = CheckpointHistory::open(&directory.path().join("destination.sqlite"));
-    let retained =
-        RetainedPinRevisions::open(&directory.path().join(RETAINED_PINS_FILE_NAME)).unwrap();
+    let mut destination = CheckpointHistory::open(&destination_path);
+    destination
+        .0
+        .execute_batch("PRAGMA journal_mode = DELETE")
+        .unwrap();
+    let retained = RetainedPinRevisions::open(&retained_path).unwrap();
     let authority_signer = fixture_authority();
     let authority = authority_signer.verifying_key();
     let original_signer = SigningKey::from_bytes(&[0x41; 32]);
@@ -1272,13 +1279,54 @@ fn replacing_a_source_key_requires_the_retained_replacement() {
         );
     }
     assert!(retained.read(authority).unwrap().as_ref() == Some(&previous));
-    let (staged, replacement_revision) = destination
-        .stage_source_pin_replacement(&previous, &message, &retained)
+
+    fs::write(
+        directory.path().join(SOURCE_PIN_REPLACEMENT_FILE_NAME),
+        message,
+    )
+    .unwrap();
+    drop(destination);
+    drop(retained);
+    let writer = run_writer(
+        "checkpoint_history::handoff::interrupt_source_pin_replacement_writer",
+        &destination_path,
+    );
+    assert_eq!(
+        writer.status.code(),
+        Some(INTERRUPTED_EXIT),
+        "{}\n{}",
+        String::from_utf8_lossy(&writer.stdout),
+        String::from_utf8_lossy(&writer.stderr)
+    );
+    assert!(
+        destination_path.with_extension("sqlite-journal").is_file(),
+        "the interrupted replacement writer must leave a rollback journal"
+    );
+
+    let mut destination = CheckpointHistory::open(&destination_path);
+    let retained = RetainedPinRevisions::open(&retained_path).unwrap();
+    let stored = CheckpointHistory::read_source_pin(&destination.0, authority).unwrap();
+    assert!(stored.as_ref() == Some(&previous));
+    let trusted_revision = retained
+        .read(authority)
         .unwrap()
-        .expect("staged replacement source pin");
-    assert!(replacement_revision.pin == replacement_pin);
-    assert!(replacement_revision.generation > previous.generation);
-    drop(staged);
+        .expect("retained replacement pin survived");
+    assert!(trusted_revision.pin == replacement_pin);
+    assert_eq!(
+        trusted_revision.database_identity,
+        previous.database_identity
+    );
+    assert_eq!(trusted_revision.generation, previous.generation + 1);
+    assert!(matches!(
+        HandoffReceiver::start_from_history(
+            &destination,
+            authority,
+            &trusted_revision,
+            original_source,
+            expires_at
+        ),
+        Err(HandoffStartError::SourcePinRevisionMismatch)
+    ));
 
     assert!(
         destination
@@ -1291,13 +1339,9 @@ fn replacing_a_source_key_requires_the_retained_replacement() {
         .stage_source_pin_replacement(&previous, &message, &retained)
         .unwrap()
         .expect("retry can reuse the retained replacement");
-    assert!(repaired == replacement_revision);
+    assert!(repaired == trusted_revision);
     retry.commit().unwrap();
-    let trusted_revision = retained
-        .read(authority)
-        .unwrap()
-        .expect("retained replacement pin");
-    assert!(trusted_revision == replacement_revision);
+    assert!(retained.read(authority).unwrap().as_ref() == Some(&trusted_revision));
 
     assert_eq!(
         pending.accept_response(
@@ -1342,6 +1386,29 @@ fn replacing_a_source_key_requires_the_retained_replacement() {
         destination.recorded(&authority),
         origin.recorded(&authority)
     );
+}
+
+#[test]
+#[ignore = "child process for the interrupted source key replacement test"]
+fn interrupt_source_pin_replacement_writer() {
+    let path = std::env::var_os(CHILD_DATABASE).expect("fixture history path");
+    let path = Path::new(&path);
+    let mut destination = CheckpointHistory::open(path);
+    let retained =
+        RetainedPinRevisions::open(&path.with_file_name(RETAINED_PINS_FILE_NAME)).unwrap();
+    let message = fs::read(path.with_file_name(SOURCE_PIN_REPLACEMENT_FILE_NAME)).unwrap();
+    let authority = fixture_authority().verifying_key();
+    let previous = CheckpointHistory::read_source_pin(&destination.0, authority)
+        .unwrap()
+        .expect("revision before replacement");
+    let (staged, expected) = destination
+        .stage_source_pin_replacement(&previous, &message, &retained)
+        .unwrap()
+        .expect("staged authorised source pin replacement");
+    assert!(retained.read(authority).unwrap().as_ref() == Some(&expected));
+    staged.cache_flush().unwrap();
+    // Leave the history transaction open so the parent exercises SQLite recovery.
+    std::process::exit(INTERRUPTED_EXIT);
 }
 
 #[test]
