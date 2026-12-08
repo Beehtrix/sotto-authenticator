@@ -20,6 +20,7 @@ const SOURCE_PIN_REPLACEMENT_CONTEXT: &[u8] =
     b"sotto synthetic checkpoint handoff source replacement v1";
 const HANDOFF_REQUEST_BYTES: usize = 32 + 32;
 const HANDOFF_RESPONSE_BYTES: usize = 8 + 32 + 64;
+const SOURCE_PIN_REPLACEMENT_BYTES: usize = 32 + 32 + 64;
 const MAX_HANDOFF_REVOKED_SENDERS: u8 = 64;
 const RETAINED_PINS_FILE_NAME: &str = "retained-pins.sqlite";
 
@@ -58,6 +59,35 @@ impl TrustedSourcePin {
             authority,
             thumbprint: sender_thumbprint(trusted_source),
         }
+    }
+}
+
+struct SourcePinReplacement {
+    pin: TrustedSourcePin,
+    authorisation: Signature,
+}
+
+impl SourcePinReplacement {
+    fn to_bytes(&self) -> [u8; SOURCE_PIN_REPLACEMENT_BYTES] {
+        let mut bytes = [0; SOURCE_PIN_REPLACEMENT_BYTES];
+        let (authority, rest) = bytes.split_at_mut(32);
+        let (thumbprint, authorisation) = rest.split_at_mut(32);
+        authority.copy_from_slice(self.pin.authority.as_bytes());
+        thumbprint.copy_from_slice(&self.pin.thumbprint);
+        authorisation.copy_from_slice(&self.authorisation.to_bytes());
+        bytes
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let (authority, rest) = bytes.split_first_chunk::<32>()?;
+        let (thumbprint, authorisation) = rest.split_first_chunk::<32>()?;
+        Some(Self {
+            pin: TrustedSourcePin {
+                authority: VerifyingKey::from_bytes(authority).ok()?,
+                thumbprint: *thumbprint,
+            },
+            authorisation: Signature::from_slice(authorisation).ok()?,
+        })
     }
 }
 
@@ -167,6 +197,26 @@ impl CheckpointHistory {
                     pin: *pin,
                 })
             },
+        )
+    }
+
+    fn stage_source_pin_replacement(
+        &mut self,
+        previous: &StoredSourcePin,
+        message: &[u8],
+        retained: &RetainedPinRevisions,
+    ) -> rusqlite::Result<Option<(Transaction<'_>, StoredSourcePin)>> {
+        let Some(replacement) = SourcePinReplacement::from_bytes(message) else {
+            return Ok(None);
+        };
+        if replacement.pin == previous.pin {
+            return Ok(None);
+        }
+        self.stage_source_pin_change(
+            previous,
+            &replacement.pin,
+            Some(&replacement.authorisation),
+            retained,
         )
     }
 
@@ -1106,6 +1156,11 @@ fn replacing_a_source_key_requires_the_retained_replacement() {
         &previous,
         &replacement_pin,
     ));
+    let message = SourcePinReplacement {
+        pin: replacement_pin,
+        authorisation,
+    }
+    .to_bytes();
     let (_, checkpoint) = shared_revocation_checkpoint();
     assert_eq!(origin.remember(&authority, &checkpoint), Ok(true));
 
@@ -1128,17 +1183,54 @@ fn replacing_a_source_key_requires_the_retained_replacement() {
     let other_authority =
         synthetic_sender_authority(&format!("{}vote", "zoo ".repeat(23))).verifying_key();
     let other_pin = TrustedSourcePin::for_source(other_authority, &replacement_source);
-    let other_authorisation =
-        authority_signer.sign(&source_pin_replacement_transcript(&previous, &other_pin));
+    let other_message = SourcePinReplacement {
+        pin: other_pin,
+        authorisation: authority_signer
+            .sign(&source_pin_replacement_transcript(&previous, &other_pin)),
+    }
+    .to_bytes();
     assert!(
         destination
-            .stage_source_pin_change(&previous, &other_pin, Some(&other_authorisation), &retained)
+            .stage_source_pin_replacement(&previous, &other_message, &retained)
             .unwrap()
             .is_none(),
         "the replacement must belong to the same recovery authority"
     );
+    let mut extended = message.to_vec();
+    extended.push(0);
+    let mut tampered = message;
+    tampered[32] ^= 1;
+    let unchanged = SourcePinReplacement {
+        pin: original_pin,
+        authorisation,
+    }
+    .to_bytes();
+    for (bytes, scenario) in [
+        (
+            &message[..message.len() - 1],
+            "truncated replacement authorisation",
+        ),
+        (
+            extended.as_slice(),
+            "trailing replacement authorisation bytes",
+        ),
+        (tampered.as_slice(), "changed replacement thumbprint"),
+        (
+            unchanged.as_slice(),
+            "same-key reinstatement sent as a replacement",
+        ),
+    ] {
+        assert!(
+            destination
+                .stage_source_pin_replacement(&previous, bytes, &retained)
+                .unwrap()
+                .is_none(),
+            "{scenario} must leave the pin unchanged"
+        );
+    }
+    assert!(retained.read(authority).unwrap().as_ref() == Some(&previous));
     let (staged, replacement_revision) = destination
-        .stage_source_pin_change(&previous, &replacement_pin, Some(&authorisation), &retained)
+        .stage_source_pin_replacement(&previous, &message, &retained)
         .unwrap()
         .expect("staged replacement source pin");
     assert!(replacement_revision.pin == replacement_pin);
@@ -1153,7 +1245,7 @@ fn replacing_a_source_key_requires_the_retained_replacement() {
         "a retry must use the retained replacement thumbprint"
     );
     let (retry, repaired) = destination
-        .stage_source_pin_change(&previous, &replacement_pin, Some(&authorisation), &retained)
+        .stage_source_pin_replacement(&previous, &message, &retained)
         .unwrap()
         .expect("retry can reuse the retained replacement");
     assert!(repaired == replacement_revision);
