@@ -1068,14 +1068,19 @@ the signed input and verifies the signature with CryptoKit.
 
 The generation is larger than JavaScript's safe integer range and
 is encoded as an eight-byte big-endian integer. Changing the byte
-order in any of the three implementations failed its check. Node and
-Swift also reject changes to the database identity, generation or either
-thumbprint. Verify runs the Node and Rust checks on the host and the
-Swift check in the macOS mobile release job.
+order made verification fail in all four implementations. Node, Swift
+and Android also reject changes to the database identity, generation
+or either thumbprint.
+
+Verify runs the Node and Rust checks on the host and the Swift check
+in the macOS mobile release job. The Android probe rebuilt the signed
+input and verified the signature using AndroidOpenSSL on an API 37
+arm64 emulator.
 [Public vector](../../scripts/fixtures/recovery-source-replacement-authorisation.json) ·
 [Node check](../../scripts/check-recovery-source-replacement-authorisation.mjs) ·
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs) ·
-[Swift check](../../scripts/check-recovery-recipient.swift)
+[Swift check](../../scripts/check-recovery-recipient.swift) ·
+[Android probe](../../scripts/check-recovery-android.sh)
 
 ### Shared sender signature vector
 
