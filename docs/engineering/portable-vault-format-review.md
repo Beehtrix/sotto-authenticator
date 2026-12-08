@@ -972,19 +972,21 @@ with the same pin revision still need review.
 
 The host fixture stages reinstatement of the same source pin in a
 SQLite write transaction and saves the retained revision before
-committing history. The test drops the history transaction and
-reopens both files. The retained revision survives, history keeps
+committing history. A child writer flushes dirty history pages and
+exits before committing. The parent finds a rollback journal before
+reopening both files. The retained revision survives, history keeps
 its earlier revision and the receiver refuses to issue a challenge.
 
 Retrying can commit when the staged revision exactly matches the
 retained revision. The test confirms that a new handoff can start
-after the retry. Skipping the retained write and rejecting an exact
-retry each failed the test.
+after the retry. Committing in the child advanced history and failed
+the readback assertion. Rolling back before exit removed the journal
+and failed the journal assertion.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
-The test simulates interruption by rolling back the transaction.
-Process or power loss and recovery when another write has advanced
-the generation still need review.
+The host test uses SQLite rollback journal mode. Power loss and
+recovery when another write has advanced the generation still need
+review.
 
 ### Shared sender signature vector
 
