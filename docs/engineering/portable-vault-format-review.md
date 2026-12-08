@@ -941,11 +941,19 @@ original SQLite snapshot. The restored database has the same identity
 and thumbprint, with an older pin generation. The receiver refuses
 to start a handoff. Skipping the generation comparison allowed the
 restored copy to start one and failed the test.
+
+The test also keeps a challenge from before the pin revision changed.
+The receiver compares the current retained revision with the one
+captured at startup before accepting the reply. A mismatch closes the
+challenge and leaves the restored history empty. Skipping the check
+let the old reply write. Keeping the challenge open let a later
+submission succeed with the old revision.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
-The fixture checks the retained revision at startup. Durable
-independent storage, changes to that revision during a pending
-handoff and rollback with the same pin revision still need review.
+The caller supplies the latest retained revision when starting a
+handoff and when receiving the reply. Durable independent storage,
+coordination with pin changes and rollback with the same pin revision
+still need review.
 
 ### Shared sender signature vector
 
