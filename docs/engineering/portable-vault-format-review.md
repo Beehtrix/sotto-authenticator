@@ -965,9 +965,26 @@ reopening. Both changes failed the regression test.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
 The separate file must survive restoration of the history database.
-Native protected storage, coordination between the two writes and
-rollback of both stores or of history with the same pin revision
-still need review.
+Native protected storage and rollback of both stores or of history
+with the same pin revision still need review.
+
+### Interrupted source pin reinstatement
+
+The host fixture stages reinstatement of the same source pin in a
+SQLite write transaction and saves the retained revision before
+committing history. The test drops the history transaction and
+reopens both files. The retained revision survives, history keeps
+its earlier revision and the receiver refuses to issue a challenge.
+
+Retrying can commit when the staged revision exactly matches the
+retained revision. The test confirms that a new handoff can start
+after the retry. Skipping the retained write and rejecting an exact
+retry each failed the test.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
+The test simulates interruption by rolling back the transaction.
+Process or power loss and recovery when another write has advanced
+the generation still need review.
 
 ### Shared sender signature vector
 

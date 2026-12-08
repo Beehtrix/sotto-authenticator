@@ -6,7 +6,7 @@ use std::{
 };
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
-use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 
 use super::super::sender_thumbprint;
 use super::{
@@ -126,7 +126,14 @@ impl RetainedPinRevisions {
 
 impl CheckpointHistory {
     fn provision_source_pin(&self, pin: &TrustedSourcePin) -> rusqlite::Result<StoredSourcePin> {
-        self.0.query_row(
+        Self::insert_source_pin(&self.0, pin)
+    }
+
+    fn insert_source_pin(
+        connection: &Connection,
+        pin: &TrustedSourcePin,
+    ) -> rusqlite::Result<StoredSourcePin> {
+        connection.query_row(
             "INSERT INTO trusted_handoff_sources (authority, thumbprint) VALUES (?1, ?2)
              RETURNING generation,
                  (SELECT identity FROM checkpoint_history_identity WHERE singleton = 1)",
@@ -139,6 +146,38 @@ impl CheckpointHistory {
                 })
             },
         )
+    }
+
+    fn stage_source_pin_reinstatement(
+        &mut self,
+        pin: &TrustedSourcePin,
+        retained: &RetainedPinRevisions,
+    ) -> rusqlite::Result<Option<(Transaction<'_>, StoredSourcePin)>> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(previous) =
+            Self::read_source_pin(&tx, pin.authority)?.filter(|stored| stored.pin == *pin)
+        else {
+            return Ok(None);
+        };
+        tx.execute(
+            "DELETE FROM trusted_handoff_sources WHERE authority = ?1",
+            params![pin.authority.as_bytes()],
+        )?;
+        let staged = Self::insert_source_pin(&tx, pin)?;
+
+        // Save the retained revision before committing history so an interruption blocks handoff.
+        match retained.read(pin.authority)? {
+            Some(current) if current == staged => {}
+            Some(current) if current == previous => {
+                if !retained.remember(&staged)? {
+                    return Ok(None);
+                }
+            }
+            _ => return Ok(None),
+        }
+        Ok(Some((tx, staged)))
     }
 
     fn read_source_pin(
@@ -756,6 +795,66 @@ fn replacing_checkpoint_history_requires_a_new_handoff() {
 }
 
 #[test]
+fn interrupted_source_pin_reinstatement_requires_a_matching_retry() {
+    let directory = tempfile::tempdir().unwrap();
+    let destination_path = directory.path().join("destination.sqlite");
+    let retained_path = directory.path().join("retained-pins.sqlite");
+    let mut destination = CheckpointHistory::open(&destination_path);
+    let retained = RetainedPinRevisions::open(&retained_path).unwrap();
+    let authority = fixture_authority().verifying_key();
+    let trusted_source = SigningKey::from_bytes(&[0x41; 32]).verifying_key();
+    let pin = TrustedSourcePin::for_source(authority, &trusted_source);
+    let previous = destination.provision_source_pin(&pin).unwrap();
+    assert!(retained.remember(&previous).unwrap());
+
+    let (staged, expected) = destination
+        .stage_source_pin_reinstatement(&pin, &retained)
+        .unwrap()
+        .expect("staged source pin reinstatement");
+    assert!(expected.generation > previous.generation);
+    drop(staged);
+    drop(destination);
+    drop(retained);
+
+    let mut destination = CheckpointHistory::open(&destination_path);
+    let retained = RetainedPinRevisions::open(&retained_path).unwrap();
+    let stored = CheckpointHistory::read_source_pin(&destination.0, authority).unwrap();
+    assert!(stored.as_ref() == Some(&previous));
+    let trusted_revision = retained
+        .read(authority)
+        .unwrap()
+        .expect("retained revision survived");
+    assert!(trusted_revision == expected);
+    let expires_at = Instant::now() + Duration::from_secs(60);
+    assert!(matches!(
+        HandoffReceiver::start_from_history(
+            &destination,
+            authority,
+            &trusted_revision,
+            trusted_source,
+            expires_at
+        ),
+        Err(HandoffStartError::SourcePinRevisionMismatch)
+    ));
+
+    let (retry, repaired) = destination
+        .stage_source_pin_reinstatement(&pin, &retained)
+        .unwrap()
+        .expect("retry can reuse the retained revision");
+    assert!(repaired == trusted_revision);
+    retry.commit().unwrap();
+    let receiver = HandoffReceiver::start_from_history(
+        &destination,
+        authority,
+        &trusted_revision,
+        trusted_source,
+        expires_at,
+    )
+    .unwrap();
+    assert!(receiver.request().is_some());
+}
+
+#[test]
 fn restored_history_rejects_an_older_source_pin_at_handoff_start_and_receipt() {
     let directory = tempfile::tempdir().unwrap();
     let destination_path = directory.path().join("destination.sqlite");
@@ -789,23 +888,18 @@ fn restored_history_rejects_an_older_source_pin_at_handoff_start_and_receipt() {
     drop(destination);
     std::fs::copy(&destination_path, &snapshot_path).unwrap();
 
-    let destination = CheckpointHistory::open(&destination_path);
-    let removed = destination
-        .0
-        .execute(
-            "DELETE FROM trusted_handoff_sources WHERE authority = ?1",
-            params![authority.as_bytes()],
-        )
-        .unwrap();
-    assert_eq!(removed, 1);
-    let newer_revision = destination.provision_source_pin(&pin).unwrap();
+    let mut destination = CheckpointHistory::open(&destination_path);
+    let (reinstatement, newer_revision) = destination
+        .stage_source_pin_reinstatement(&pin, &retained)
+        .unwrap()
+        .expect("staged source pin reinstatement");
+    reinstatement.commit().unwrap();
     assert_eq!(
         newer_revision.database_identity,
         previous_revision.database_identity
     );
     assert!(newer_revision.generation > previous_revision.generation);
     assert!(newer_revision.pin == previous_revision.pin);
-    assert!(retained.remember(&newer_revision).unwrap());
     let receiver = HandoffReceiver::start_from_history(
         &destination,
         authority,
