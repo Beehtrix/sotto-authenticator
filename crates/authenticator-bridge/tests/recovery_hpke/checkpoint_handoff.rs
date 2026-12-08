@@ -168,26 +168,30 @@ impl CheckpointHistory {
         )
     }
 
-    fn stage_source_pin_reinstatement(
+    fn stage_source_pin_change(
         &mut self,
         previous: &StoredSourcePin,
+        replacement: &TrustedSourcePin,
         retained: &RetainedPinRevisions,
     ) -> rusqlite::Result<Option<(Transaction<'_>, StoredSourcePin)>> {
+        let authority = previous.pin.authority;
+        if replacement.authority != authority {
+            return Ok(None);
+        }
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let pin = &previous.pin;
-        if Self::read_source_pin(&tx, pin.authority)?.as_ref() != Some(previous) {
+        if Self::read_source_pin(&tx, authority)?.as_ref() != Some(previous) {
             return Ok(None);
         }
         tx.execute(
             "DELETE FROM trusted_handoff_sources WHERE authority = ?1",
-            params![pin.authority.as_bytes()],
+            params![authority.as_bytes()],
         )?;
-        let staged = Self::insert_source_pin(&tx, pin)?;
+        let staged = Self::insert_source_pin(&tx, replacement)?;
 
         // Save the retained revision before committing history so an interruption blocks handoff.
-        match retained.read(pin.authority)? {
+        match retained.read(authority)? {
             Some(current) if current == staged => {}
             Some(current) if &current == previous => {
                 if !retained.remember(&staged)? {
@@ -892,7 +896,7 @@ fn interrupted_source_pin_reinstatement_requires_a_matching_retry() {
         .expect("revision before retry");
     assert!(stale_revision == previous);
     let (retry, repaired) = destination
-        .stage_source_pin_reinstatement(&previous, &retained)
+        .stage_source_pin_change(&previous, &previous.pin, &retained)
         .unwrap()
         .expect("retry can reuse the retained revision");
     assert!(repaired == trusted_revision);
@@ -910,7 +914,7 @@ fn interrupted_source_pin_reinstatement_requires_a_matching_retry() {
     .unwrap();
     assert!(
         stale_writer
-            .stage_source_pin_reinstatement(&stale_revision, &retained)
+            .stage_source_pin_change(&stale_revision, &stale_revision.pin, &retained)
             .unwrap()
             .is_none(),
         "a retry based on the earlier revision must leave the completed retry alone"
@@ -942,13 +946,130 @@ fn interrupt_source_pin_reinstatement_writer() {
         .unwrap()
         .expect("revision before reinstatement");
     let (staged, expected) = destination
-        .stage_source_pin_reinstatement(&previous, &retained)
+        .stage_source_pin_change(&previous, &previous.pin, &retained)
         .unwrap()
         .expect("staged source pin reinstatement");
     assert!(retained.read(authority).unwrap().as_ref() == Some(&expected));
     staged.cache_flush().unwrap();
     // Exit with dirty pages flushed so the parent must recover the previous history revision.
     std::process::exit(INTERRUPTED_EXIT);
+}
+
+#[test]
+fn replacing_a_source_key_requires_the_retained_replacement() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut origin = CheckpointHistory::open(&directory.path().join("source.sqlite"));
+    let mut destination = CheckpointHistory::open(&directory.path().join("destination.sqlite"));
+    let retained =
+        RetainedPinRevisions::open(&directory.path().join(RETAINED_PINS_FILE_NAME)).unwrap();
+    let authority = fixture_authority().verifying_key();
+    let original_signer = SigningKey::from_bytes(&[0x41; 32]);
+    let original_source = original_signer.verifying_key();
+    let replacement_signer = SigningKey::from_bytes(&[0x42; 32]);
+    let replacement_source = replacement_signer.verifying_key();
+    let original_pin = TrustedSourcePin::for_source(authority, &original_source);
+    let replacement_pin = TrustedSourcePin::for_source(authority, &replacement_source);
+    let previous = destination.provision_source_pin(&original_pin).unwrap();
+    assert!(retained.remember(&previous).unwrap());
+    let (_, checkpoint) = shared_revocation_checkpoint();
+    assert_eq!(origin.remember(&authority, &checkpoint), Ok(true));
+
+    let received_at = Instant::now();
+    let expires_at = received_at + Duration::from_secs(60);
+    let mut pending = HandoffReceiver::start_from_history(
+        &destination,
+        authority,
+        &previous,
+        original_source,
+        expires_at,
+    )
+    .unwrap();
+    let original_handoff =
+        CheckpointHandoff::issue(pending.request().unwrap(), &origin, &original_signer).unwrap();
+    let original_response = original_handoff
+        .to_bytes_with_checkpoint(&checkpoint)
+        .unwrap();
+
+    let other_authority =
+        synthetic_sender_authority(&format!("{}vote", "zoo ".repeat(23))).verifying_key();
+    let other_pin = TrustedSourcePin::for_source(other_authority, &replacement_source);
+    assert!(
+        destination
+            .stage_source_pin_change(&previous, &other_pin, &retained)
+            .unwrap()
+            .is_none(),
+        "the replacement must belong to the same recovery authority"
+    );
+    let (staged, replacement_revision) = destination
+        .stage_source_pin_change(&previous, &replacement_pin, &retained)
+        .unwrap()
+        .expect("staged replacement source pin");
+    assert!(replacement_revision.pin == replacement_pin);
+    assert!(replacement_revision.generation > previous.generation);
+    drop(staged);
+
+    assert!(
+        destination
+            .stage_source_pin_change(&previous, &original_pin, &retained)
+            .unwrap()
+            .is_none(),
+        "a retry must use the retained replacement thumbprint"
+    );
+    let (retry, repaired) = destination
+        .stage_source_pin_change(&previous, &replacement_pin, &retained)
+        .unwrap()
+        .expect("retry can reuse the retained replacement");
+    assert!(repaired == replacement_revision);
+    retry.commit().unwrap();
+    let trusted_revision = retained
+        .read(authority)
+        .unwrap()
+        .expect("retained replacement pin");
+    assert!(trusted_revision == replacement_revision);
+
+    assert_eq!(
+        pending.accept_response(
+            &original_response,
+            &trusted_revision,
+            received_at,
+            &mut destination
+        ),
+        Err(HandoffError::SourcePinRevisionMismatch)
+    );
+    assert!(matches!(
+        HandoffReceiver::start_from_history(
+            &destination,
+            authority,
+            &trusted_revision,
+            original_source,
+            expires_at
+        ),
+        Err(HandoffStartError::SourceKeyMismatch)
+    ));
+    assert_eq!(destination.recorded(&authority), None);
+
+    let mut receiver = HandoffReceiver::start_from_history(
+        &destination,
+        authority,
+        &trusted_revision,
+        replacement_source,
+        expires_at,
+    )
+    .unwrap();
+    let replacement_handoff =
+        CheckpointHandoff::issue(receiver.request().unwrap(), &origin, &replacement_signer)
+            .unwrap();
+    let response = replacement_handoff
+        .to_bytes_with_checkpoint(&checkpoint)
+        .unwrap();
+    assert_eq!(
+        receiver.accept_response(&response, &trusted_revision, received_at, &mut destination),
+        Ok(true)
+    );
+    assert_eq!(
+        destination.recorded(&authority),
+        origin.recorded(&authority)
+    );
 }
 
 #[test]
@@ -987,7 +1108,7 @@ fn restored_history_rejects_an_older_source_pin_at_handoff_start_and_receipt() {
 
     let mut destination = CheckpointHistory::open(&destination_path);
     let (reinstatement, newer_revision) = destination
-        .stage_source_pin_reinstatement(&previous_revision, &retained)
+        .stage_source_pin_change(&previous_revision, &previous_revision.pin, &retained)
         .unwrap()
         .expect("staged source pin reinstatement");
     reinstatement.commit().unwrap();
