@@ -71,6 +71,14 @@ impl CheckpointHistory {
         checkpoint: &SignedRevocationCheckpoint,
     ) -> Result<bool, CheckpointError> {
         let verified = checkpoint.verify(authority, None)?;
+        Self::stage_verified_checkpoint(tx, authority, verified)
+    }
+
+    fn stage_verified_checkpoint(
+        tx: &Transaction<'_>,
+        authority: &VerifyingKey,
+        verified: CheckpointIdentity,
+    ) -> Result<bool, CheckpointError> {
         // The writer holds the transaction across the comparison and update.
         if let Some(recorded) = Self::read(tx, authority) {
             verified.check_for_conflict(recorded)?;

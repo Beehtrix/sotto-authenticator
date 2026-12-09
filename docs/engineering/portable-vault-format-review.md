@@ -971,8 +971,15 @@ Native protected storage and rollback of both stores still need review.
 
 The host test restores a SQLite snapshot with the same source pin
 revision and an older checkpoint. The receiver can issue a challenge.
-At receipt the caller supplies the recovery authority's previously
-verified checkpoint identity from a separate SQLite file.
+At receipt the receiver reads the recovery authority's previously
+verified checkpoint identity from a separate SQLite file. The same
+write transaction holds that comparison and the retained update.
+
+A successful handoff advances the retained checkpoint before
+committing history. The test receives a newer checkpoint, restores
+the earlier history snapshot and reopens the retained store. Rolling
+back the retained update made the reopened store keep the older
+checkpoint and failed the test.
 
 The receiver rejects a signed reply below that sequence and one
 with the same sequence but a different digest. Both leave the restored
@@ -981,8 +988,8 @@ history and consumes the challenge. Omitting the retained checkpoint
 or comparing its sequence alone failed the test.
 
 The test assumes the separate checkpoint copy survives history
-restoration. Keeping the separate copy current across interruptions
-and protecting it on mobile still need evidence.
+restoration. Process exit between the two commits and protection on
+mobile still need evidence.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
 ### Interrupted source pin reinstatement
