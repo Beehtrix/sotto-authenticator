@@ -1,0 +1,19 @@
+// Prints the Maven Central repository URLs that apps/android/settings.gradle.kts
+// resolved, then stops the build before any project is configured. The check
+// script reads the SOTTO_REPO lines, so it needs no Android SDK and no
+// dependency downloads.
+settingsEvaluated { settings ->
+    def rows = []
+    settings.pluginManagement.repositories.each { repo ->
+        if (repo.name == "MavenRepo") {
+            rows << "pluginManagement ${repo.url}"
+        }
+    }
+    settings.dependencyResolutionManagement.repositories.each { repo ->
+        if (repo.name == "MavenRepo") {
+            rows << "dependencyResolutionManagement ${repo.url}"
+        }
+    }
+    rows.each { println "SOTTO_REPO ${it}" }
+    throw new GradleException("SOTTO_REPO_PRINTED")
+}
