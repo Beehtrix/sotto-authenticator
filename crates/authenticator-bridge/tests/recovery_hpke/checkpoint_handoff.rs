@@ -400,12 +400,31 @@ impl HandoffReceiver {
         received_at: Instant,
         destination: &mut CheckpointHistory,
     ) -> Result<bool, HandoffError> {
+        self.accept_response_with_retained_checkpoint(
+            response,
+            trusted_revision,
+            None,
+            received_at,
+            destination,
+        )
+    }
+
+    // The caller supplies the checkpoint retained for the pin's recovery authority.
+    fn accept_response_with_retained_checkpoint(
+        &mut self,
+        response: &[u8],
+        trusted_revision: &StoredSourcePin,
+        retained_checkpoint: Option<CheckpointIdentity>,
+        received_at: Instant,
+        destination: &mut CheckpointHistory,
+    ) -> Result<bool, HandoffError> {
         let (handoff, checkpoint) = CheckpointHandoff::from_bytes_with_checkpoint(response)
             .ok_or(HandoffError::InvalidResponse)?;
         self.accept(
             &handoff,
             &checkpoint,
             trusted_revision,
+            retained_checkpoint,
             received_at,
             destination,
         )
@@ -416,6 +435,7 @@ impl HandoffReceiver {
         handoff: &CheckpointHandoff,
         candidate: &SignedRevocationCheckpoint,
         trusted_revision: &StoredSourcePin,
+        retained_checkpoint: Option<CheckpointIdentity>,
         received_at: Instant,
         destination: &mut CheckpointHistory,
     ) -> Result<bool, HandoffError> {
@@ -428,7 +448,12 @@ impl HandoffReceiver {
             self.pending = None;
             return Err(HandoffError::SourcePinRevisionMismatch);
         }
-        handoff.verify(request, &self.trusted_source, candidate)?;
+        handoff.verify(
+            request,
+            &self.trusted_source,
+            candidate,
+            retained_checkpoint,
+        )?;
         let result = destination.remember_handoff(&self.source_pin, candidate);
         if matches!(&result, Ok(_) | Err(HandoffError::SourcePinChanged)) {
             self.pending = None;
@@ -508,6 +533,7 @@ impl CheckpointHandoff {
         request: &HandoffRequest,
         trusted_source: &VerifyingKey,
         candidate: &SignedRevocationCheckpoint,
+        retained_checkpoint: Option<CheckpointIdentity>,
     ) -> Result<(), HandoffError> {
         trusted_source
             .verify_strict(
@@ -515,9 +541,11 @@ impl CheckpointHandoff {
                 &self.signature,
             )
             .map_err(|_| HandoffError::InvalidSourceProof)?;
-        let verified = candidate
-            .verify(&request.authority, None)
-            .map_err(HandoffError::InvalidCheckpoint)?;
+        let verified = match retained_checkpoint {
+            Some(retained) => candidate.verify_against_history(&request.authority, retained),
+            None => candidate.verify(&request.authority, None),
+        }
+        .map_err(HandoffError::InvalidCheckpoint)?;
         if verified != self.checkpoint {
             return Err(HandoffError::CheckpointMismatch);
         }
@@ -1528,6 +1556,98 @@ fn restored_history_rejects_an_older_source_pin_at_handoff_start_and_receipt() {
 }
 
 #[test]
+fn restored_history_checks_the_retained_checkpoint_when_the_pin_matches() {
+    let directory = tempfile::tempdir().unwrap();
+    let destination_path = directory.path().join("destination.sqlite");
+    let snapshot_path = directory.path().join("snapshot.sqlite");
+    let retained_path = directory.path().join("retained-checkpoints.sqlite");
+    let authority_signer = fixture_authority();
+    let authority = authority_signer.verifying_key();
+    let source_signer = SigningKey::from_bytes(&[0x41; 32]);
+    let trusted_source = source_signer.verifying_key();
+    let pin = TrustedSourcePin::for_source(authority, &trusted_source);
+    let (_, current) = shared_revocation_checkpoint();
+    let older = signed_at(&current, current.sequence - 1, &authority_signer);
+    let mut conflicting = current.clone();
+    conflicting.revoked_senders.pop();
+    conflicting.signature = authority_signer.sign(&conflicting.transcript());
+
+    let mut history = CheckpointHistory::open(&destination_path);
+    let trusted_revision = history.provision_source_pin(&pin).unwrap();
+    assert_eq!(history.remember(&authority, &older), Ok(true));
+    let snapshot_checkpoint = history
+        .recorded(&authority)
+        .expect("checkpoint in snapshot");
+    drop(history);
+    fs::copy(&destination_path, &snapshot_path).unwrap();
+
+    let mut history = CheckpointHistory::open(&destination_path);
+    assert_eq!(history.remember(&authority, &current), Ok(true));
+    let mut retained = CheckpointHistory::open(&retained_path);
+    assert_eq!(retained.remember(&authority, &current), Ok(true));
+    drop(history);
+    drop(retained);
+
+    fs::copy(&snapshot_path, &destination_path).unwrap();
+    let mut restored = CheckpointHistory::open(&destination_path);
+    assert_eq!(restored.recorded(&authority), Some(snapshot_checkpoint));
+    let retained = CheckpointHistory::open(&retained_path);
+    let minimum = retained
+        .recorded(&authority)
+        .expect("checkpoint survived history restoration");
+    let received_at = Instant::now();
+    let mut receiver = HandoffReceiver::start_from_history(
+        &restored,
+        authority,
+        &trusted_revision,
+        trusted_source,
+        received_at + Duration::from_secs(60),
+    )
+    .expect("the restored source pin still matches");
+
+    for (filename, candidate, expected, recorded) in [
+        (
+            "older.sqlite",
+            &older,
+            Err(HandoffError::InvalidCheckpoint(
+                CheckpointError::StaleSequence,
+            )),
+            snapshot_checkpoint,
+        ),
+        (
+            "conflicting.sqlite",
+            &conflicting,
+            Err(HandoffError::InvalidCheckpoint(
+                CheckpointError::ConflictingCheckpoint,
+            )),
+            snapshot_checkpoint,
+        ),
+        ("current.sqlite", &current, Ok(true), minimum),
+    ] {
+        let mut origin = CheckpointHistory::open(&directory.path().join(filename));
+        assert_eq!(origin.remember(&authority, candidate), Ok(true));
+        let offer =
+            CheckpointHandoff::issue(receiver.request().unwrap(), &origin, &source_signer).unwrap();
+        let response = offer.to_bytes_with_checkpoint(candidate).unwrap();
+        assert_eq!(
+            receiver.accept_response_with_retained_checkpoint(
+                &response,
+                &trusted_revision,
+                Some(minimum),
+                received_at,
+                &mut restored
+            ),
+            expected
+        );
+        assert_eq!(restored.recorded(&authority), Some(recorded));
+    }
+    assert!(receiver.request().is_none());
+    drop(restored);
+    let restored = CheckpointHistory::open(&destination_path);
+    assert_eq!(restored.recorded(&authority), Some(minimum));
+}
+
+#[test]
 fn competing_authorised_replacement_cannot_displace_the_retained_pin() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("destination.sqlite");
@@ -1652,7 +1772,7 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
     let handoff = CheckpointHandoff::issue(request, &origin, &source_signer).unwrap();
     assert!(CheckpointHandoff::issue(&different_request, &origin, &source_signer).is_none());
     assert_eq!(
-        handoff.verify(&different_request, &trusted_source, &current),
+        handoff.verify(&different_request, &trusted_source, &current, None),
         Err(HandoffError::InvalidSourceProof)
     );
     let other_signer = SigningKey::from_bytes(&[0x42; 32]);
@@ -1684,6 +1804,7 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
                 offer,
                 candidate,
                 &trusted_revision,
+                None,
                 received_at,
                 &mut destination
             ),
@@ -1698,6 +1819,7 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
             &handoff,
             &current,
             &trusted_revision,
+            None,
             received_at,
             &mut destination
         ),
@@ -1708,6 +1830,7 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
             &handoff,
             &current,
             &trusted_revision,
+            None,
             received_at,
             &mut destination
         ),
@@ -1759,6 +1882,7 @@ fn expired_handoff_cannot_seed_checkpoint_history() {
             &old_handoff,
             &current,
             &trusted_revision,
+            None,
             expires_at,
             &mut destination
         ),
@@ -1770,6 +1894,7 @@ fn expired_handoff_cannot_seed_checkpoint_history() {
             &old_handoff,
             &current,
             &trusted_revision,
+            None,
             retry_at,
             &mut destination
         ),
@@ -1792,6 +1917,7 @@ fn expired_handoff_cannot_seed_checkpoint_history() {
             &old_handoff,
             &current,
             &trusted_revision,
+            None,
             retry_at,
             &mut destination
         ),
@@ -1805,6 +1931,7 @@ fn expired_handoff_cannot_seed_checkpoint_history() {
             &fresh_handoff,
             &current,
             &trusted_revision,
+            None,
             just_before_expiry,
             &mut destination
         ),
@@ -1865,6 +1992,7 @@ fn checkpoint_handoff_checks_transferred_bytes_before_seeding_history() {
             &modified,
             &candidate,
             &trusted_revision,
+            None,
             received_at,
             &mut destination
         ),
@@ -1878,6 +2006,7 @@ fn checkpoint_handoff_checks_transferred_bytes_before_seeding_history() {
             &handoff,
             &candidate,
             &trusted_revision,
+            None,
             received_at,
             &mut destination
         ),

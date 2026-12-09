@@ -965,8 +965,25 @@ reopening. Both changes failed the regression test.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
 The separate file must survive restoration of the history database.
-Native protected storage and rollback of both stores or of history
-with the same pin revision still need review.
+Native protected storage and rollback of both stores still need review.
+
+### Retained checkpoint when a restored source pin still matches
+
+The host test restores a SQLite snapshot with the same source pin
+revision and an older checkpoint. The receiver can issue a challenge.
+At receipt the caller supplies the recovery authority's previously
+verified checkpoint identity from a separate SQLite file.
+
+The receiver rejects a signed reply below that sequence and one
+with the same sequence but a different digest. Both leave the restored
+history as it was. A reply matching the retained checkpoint repairs
+history and consumes the challenge. Omitting the retained checkpoint
+or comparing its sequence alone failed the test.
+
+The test assumes the separate checkpoint copy survives history
+restoration. Keeping the separate copy current across interruptions
+and protecting it on mobile still need evidence.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
 ### Interrupted source pin reinstatement
 
