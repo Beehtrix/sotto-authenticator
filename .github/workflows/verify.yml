@@ -55,6 +55,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+      - name: Check the Maven Central mirror setting
+        run: ./scripts/check-android-maven-mirror.sh
       - name: Install Android SDK platform
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
