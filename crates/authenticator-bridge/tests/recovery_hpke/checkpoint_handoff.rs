@@ -315,10 +315,12 @@ impl CheckpointHistory {
                     .map_err(|_| HandoffError::RetainedCheckpointWriteUnavailable)
             })
             .transpose()?;
-        if let Some(minimum) = retained_tx
-            .as_ref()
-            .and_then(|tx| Self::read(tx, authority))
-        {
+        let minimum = match &retained_tx {
+            Some(tx) => Self::try_read(tx, authority)
+                .map_err(|_| HandoffError::RetainedCheckpointReadFailed)?,
+            None => None,
+        };
+        if let Some(minimum) = minimum {
             if checkpoint.sequence < minimum.sequence {
                 return Err(HandoffError::InvalidCheckpoint(
                     CheckpointError::StaleSequence,
@@ -329,18 +331,31 @@ impl CheckpointHistory {
                 .map_err(HandoffError::InvalidCheckpoint)?;
         }
 
-        let stage_error = |error, write_unavailable| match error {
+        let stage_error = |error, read_failed, write_unavailable| match error {
             CheckpointStageError::InvalidCheckpoint(error) => {
                 HandoffError::InvalidCheckpoint(error)
             }
+            CheckpointStageError::Read(_) => read_failed,
             CheckpointStageError::Write(_) => write_unavailable,
         };
-        let advanced = Self::stage_verified_checkpoint(&tx, authority, checkpoint)
-            .map_err(|error| stage_error(error, HandoffError::HistoryWriteUnavailable))?;
+        let advanced =
+            Self::stage_verified_checkpoint(&tx, authority, checkpoint).map_err(|error| {
+                stage_error(
+                    error,
+                    HandoffError::HistoryCheckpointReadFailed,
+                    HandoffError::HistoryWriteUnavailable,
+                )
+            })?;
         if let Some(retained_tx) = retained_tx {
-            let latest = Self::read(&tx, authority).expect("staged or existing checkpoint");
+            let latest = Self::try_read(&tx, authority)
+                .map_err(|_| HandoffError::HistoryCheckpointReadFailed)?
+                .ok_or(HandoffError::HistoryCheckpointReadFailed)?;
             Self::stage_verified_checkpoint(&retained_tx, authority, latest).map_err(|error| {
-                stage_error(error, HandoffError::RetainedCheckpointWriteUnavailable)
+                stage_error(
+                    error,
+                    HandoffError::RetainedCheckpointReadFailed,
+                    HandoffError::RetainedCheckpointWriteUnavailable,
+                )
             })?;
             // Commit the minimum first so a history rollback cannot lose an accepted checkpoint.
             retained_tx
@@ -384,6 +399,8 @@ enum HandoffError {
     SourcePinChanged,
     CheckpointMismatch,
     InvalidCheckpoint(CheckpointError),
+    RetainedCheckpointReadFailed,
+    HistoryCheckpointReadFailed,
     RetainedCheckpointWriteUnavailable,
     HistoryWriteUnavailable,
     RetainedCheckpointCommitFailed,
@@ -1979,15 +1996,32 @@ fn check_handoff_retry_after_store_lock(store_lock: HandoffStoreLock) {
 
 #[test]
 fn handoff_can_retry_when_sqlite_rejects_the_history_write() {
-    check_handoff_retry_after_rejected_write(false);
+    check_handoff_retry_after_checkpoint_error(CheckpointStatementFault::HistoryWrite);
 }
 
 #[test]
 fn handoff_can_retry_when_sqlite_rejects_the_retained_checkpoint_write() {
-    check_handoff_retry_after_rejected_write(true);
+    check_handoff_retry_after_checkpoint_error(CheckpointStatementFault::RetainedWrite);
 }
 
-fn check_handoff_retry_after_rejected_write(reject_retained_write: bool) {
+#[test]
+fn handoff_can_retry_when_the_history_checkpoint_read_fails() {
+    check_handoff_retry_after_checkpoint_error(CheckpointStatementFault::HistoryRead);
+}
+
+#[test]
+fn handoff_can_retry_when_the_retained_checkpoint_read_fails() {
+    check_handoff_retry_after_checkpoint_error(CheckpointStatementFault::RetainedRead);
+}
+
+enum CheckpointStatementFault {
+    HistoryWrite,
+    RetainedWrite,
+    HistoryRead,
+    RetainedRead,
+}
+
+fn check_handoff_retry_after_checkpoint_error(fault: CheckpointStatementFault) {
     let directory = tempfile::tempdir().unwrap();
     let history_path = directory.path().join("destination.sqlite");
     let retained_path = directory.path().join(RETAINED_CHECKPOINTS_FILE_NAME);
@@ -2007,22 +2041,39 @@ fn check_handoff_retry_after_rejected_write(reject_retained_write: bool) {
     assert_eq!(retained.remember(&authority, &previous), Ok(true));
     assert_eq!(origin.remember(&authority, &current), Ok(true));
 
-    let (path, expected_error) = if reject_retained_write {
-        (
+    let reject_write = (
+        "CREATE TRIGGER reject_checkpoint_update BEFORE UPDATE ON revocation_history
+         BEGIN SELECT RAISE(ABORT, 'fixture rejected checkpoint update'); END;",
+        "DROP TRIGGER reject_checkpoint_update",
+    );
+    let reject_read = (
+        "ALTER TABLE revocation_history RENAME TO saved_revocation_history",
+        "ALTER TABLE saved_revocation_history RENAME TO revocation_history",
+    );
+    let (path, (inject_fault, clear_fault), expected_error) = match fault {
+        CheckpointStatementFault::RetainedWrite => (
             &retained_path,
+            reject_write,
             HandoffError::RetainedCheckpointWriteUnavailable,
-        )
-    } else {
-        (&history_path, HandoffError::HistoryWriteUnavailable)
+        ),
+        CheckpointStatementFault::HistoryWrite => (
+            &history_path,
+            reject_write,
+            HandoffError::HistoryWriteUnavailable,
+        ),
+        CheckpointStatementFault::RetainedRead => (
+            &retained_path,
+            reject_read,
+            HandoffError::RetainedCheckpointReadFailed,
+        ),
+        CheckpointStatementFault::HistoryRead => (
+            &history_path,
+            reject_read,
+            HandoffError::HistoryCheckpointReadFailed,
+        ),
     };
     let fault_connection = Connection::open(path).unwrap();
-    // Let both transactions start and reject the checkpoint update itself.
-    fault_connection
-        .execute_batch(
-            "CREATE TRIGGER reject_checkpoint_update BEFORE UPDATE ON revocation_history
-             BEGIN SELECT RAISE(ABORT, 'fixture rejected checkpoint update'); END;",
-        )
-        .unwrap();
+    fault_connection.execute_batch(inject_fault).unwrap();
     let received_at = Instant::now();
     let mut receiver = HandoffReceiver::start_from_history(
         &history,
@@ -2045,13 +2096,11 @@ fn check_handoff_retry_after_rejected_write(reject_retained_write: bool) {
         ),
         Err(expected_error)
     );
-    assert_eq!(history.recorded(&authority), Some(previous_identity));
-    assert_eq!(retained.recorded(&authority), Some(previous_identity));
     assert!(receiver.request().is_some());
 
-    fault_connection
-        .execute_batch("DROP TRIGGER reject_checkpoint_update")
-        .unwrap();
+    fault_connection.execute_batch(clear_fault).unwrap();
+    assert_eq!(history.recorded(&authority), Some(previous_identity));
+    assert_eq!(retained.recorded(&authority), Some(previous_identity));
     assert_eq!(
         receiver.accept_response_with_retained_history(
             &response,

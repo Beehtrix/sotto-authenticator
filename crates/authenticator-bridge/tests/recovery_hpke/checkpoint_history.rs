@@ -23,6 +23,7 @@ struct CheckpointHistory(Connection);
 
 enum CheckpointStageError {
     InvalidCheckpoint(CheckpointError),
+    Read(rusqlite::Error),
     Write(rusqlite::Error),
 }
 
@@ -78,6 +79,7 @@ impl CheckpointHistory {
         let verified = checkpoint.verify(authority, None)?;
         Self::stage_verified_checkpoint(tx, authority, verified).map_err(|error| match error {
             CheckpointStageError::InvalidCheckpoint(error) => error,
+            CheckpointStageError::Read(error) => panic!("fixture checkpoint read failed: {error}"),
             CheckpointStageError::Write(error) => {
                 panic!("fixture checkpoint write failed: {error}")
             }
@@ -90,7 +92,7 @@ impl CheckpointHistory {
         verified: CheckpointIdentity,
     ) -> Result<bool, CheckpointStageError> {
         // The writer holds the transaction across the comparison and update.
-        if let Some(recorded) = Self::read(tx, authority) {
+        if let Some(recorded) = Self::try_read(tx, authority).map_err(CheckpointStageError::Read)? {
             verified
                 .check_for_conflict(recorded)
                 .map_err(CheckpointStageError::InvalidCheckpoint)?;
@@ -112,6 +114,13 @@ impl CheckpointHistory {
     }
 
     fn read(db: &Connection, authority: &VerifyingKey) -> Option<CheckpointIdentity> {
+        Self::try_read(db, authority).unwrap()
+    }
+
+    fn try_read(
+        db: &Connection,
+        authority: &VerifyingKey,
+    ) -> rusqlite::Result<Option<CheckpointIdentity>> {
         db.query_row(
             "SELECT sequence, digest FROM revocation_history WHERE authority = ?1",
             params![authority.as_bytes()],
@@ -123,7 +132,6 @@ impl CheckpointHistory {
             },
         )
         .optional()
-        .unwrap()
     }
 }
 

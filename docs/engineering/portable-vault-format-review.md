@@ -1044,6 +1044,18 @@ Removing the trigger lets the same signed reply complete the pending
 handoff. Both stores reopen at the newer checkpoint.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
+### Checkpoint reads fail during handoff
+
+The host tests temporarily rename each checkpoint table in turn.
+Reading that store previously caused a panic. The receiver now
+reports which checkpoint read failed. It distinguishes a read
+failure from a successful read of an empty store.
+
+Restoring the table shows both stores still hold the previous
+checkpoint. The same signed reply completes the pending handoff,
+and both stores reopen at the newer checkpoint.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
 ### Interrupted source pin reinstatement
 
 The host fixture stages reinstatement of the same source pin in a
