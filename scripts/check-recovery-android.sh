@@ -1,8 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+usage() {
+  cat <<'USAGE'
+Usage: check-recovery-android.sh <adb serial>
+Probe the connected device for the Android API 37 HPKE recovery module.
+Find the serial with: adb devices
+The device must run Android API 37 or later.
+USAGE
+}
+
+if [[ $# -eq 1 && ( "$1" == "-h" || "$1" == "--help" ) ]]; then
+  usage
+  exit 0
+fi
+
 if [[ $# -ne 1 ]]; then
-  echo "Usage: $0 <adb serial>" >&2
+  usage >&2
   exit 2
 fi
 
