@@ -299,7 +299,7 @@ impl CheckpointHistory {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .unwrap();
+            .map_err(|_| HandoffError::HistoryWriteUnavailable)?;
         let authority = &expected_pin.pin.authority;
         let pin = Self::read_source_pin(&tx, *authority)
             .map_err(|_| HandoffError::SourcePinUnavailable)?;
@@ -307,12 +307,14 @@ impl CheckpointHistory {
             return Err(HandoffError::SourcePinChanged);
         }
 
-        let retained_tx = retained_history.map(|history| {
-            history
-                .0
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .unwrap()
-        });
+        let retained_tx = retained_history
+            .map(|history| {
+                history
+                    .0
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(|_| HandoffError::RetainedCheckpointWriteUnavailable)
+            })
+            .transpose()?;
         if let Some(minimum) = retained_tx
             .as_ref()
             .and_then(|tx| Self::read(tx, authority))
@@ -375,6 +377,8 @@ enum HandoffError {
     SourcePinChanged,
     CheckpointMismatch,
     InvalidCheckpoint(CheckpointError),
+    RetainedCheckpointWriteUnavailable,
+    HistoryWriteUnavailable,
     RetainedCheckpointCommitFailed,
     HistoryCommitFailed,
 }
@@ -1830,20 +1834,32 @@ fn interrupt_retained_checkpoint_handoff_writer() {
 
 #[test]
 fn handoff_can_retry_when_a_reader_blocks_the_retained_checkpoint_commit() {
-    check_handoff_retry_after_blocked_commit(HandoffCommit::Retained);
+    check_handoff_retry_after_store_lock(HandoffStoreLock::RetainedReader);
 }
 
 #[test]
 fn handoff_can_retry_when_a_reader_blocks_the_history_commit() {
-    check_handoff_retry_after_blocked_commit(HandoffCommit::History);
+    check_handoff_retry_after_store_lock(HandoffStoreLock::HistoryReader);
 }
 
-enum HandoffCommit {
-    Retained,
-    History,
+#[test]
+fn handoff_can_retry_when_a_writer_locks_the_retained_checkpoint_store() {
+    check_handoff_retry_after_store_lock(HandoffStoreLock::RetainedWriter);
 }
 
-fn check_handoff_retry_after_blocked_commit(blocked_commit: HandoffCommit) {
+#[test]
+fn handoff_can_retry_when_a_writer_locks_the_history_store() {
+    check_handoff_retry_after_store_lock(HandoffStoreLock::HistoryWriter);
+}
+
+enum HandoffStoreLock {
+    RetainedReader,
+    HistoryReader,
+    RetainedWriter,
+    HistoryWriter,
+}
+
+fn check_handoff_retry_after_store_lock(store_lock: HandoffStoreLock) {
     let directory = tempfile::tempdir().unwrap();
     let history_path = directory.path().join("destination.sqlite");
     let retained_path = directory.path().join(RETAINED_CHECKPOINTS_FILE_NAME);
@@ -1871,23 +1887,40 @@ fn check_handoff_retry_after_blocked_commit(blocked_commit: HandoffCommit) {
     assert_eq!(retained.remember(&authority, &previous), Ok(true));
     assert_eq!(origin.remember(&authority, &current), Ok(true));
 
-    let (reader_path, expected_error, retained_after_failure) = match blocked_commit {
-        HandoffCommit::Retained => (
+    let (locked_path, transaction, expected_error, retained_after_failure) = match store_lock {
+        HandoffStoreLock::RetainedReader => (
             &retained_path,
+            TransactionBehavior::Deferred,
             HandoffError::RetainedCheckpointCommitFailed,
             previous_identity,
         ),
-        HandoffCommit::History => (
+        HandoffStoreLock::HistoryReader => (
             &history_path,
+            TransactionBehavior::Deferred,
             HandoffError::HistoryCommitFailed,
             current_identity,
         ),
+        HandoffStoreLock::RetainedWriter => (
+            &retained_path,
+            TransactionBehavior::Immediate,
+            HandoffError::RetainedCheckpointWriteUnavailable,
+            previous_identity,
+        ),
+        HandoffStoreLock::HistoryWriter => (
+            &history_path,
+            TransactionBehavior::Immediate,
+            HandoffError::HistoryWriteUnavailable,
+            previous_identity,
+        ),
     };
-    // A read transaction lets the writer stage changes but blocks its commit.
-    let mut reader_connection = CheckpointHistory::open(reader_path);
-    let reader = reader_connection.0.transaction().unwrap();
+    // A deferred read blocks commit, while an immediate transaction reserves the write lock.
+    let mut lock_connection = CheckpointHistory::open(locked_path);
+    let lock = lock_connection
+        .0
+        .transaction_with_behavior(transaction)
+        .unwrap();
     assert_eq!(
-        CheckpointHistory::read(&reader, &authority),
+        CheckpointHistory::read(&lock, &authority),
         Some(previous_identity)
     );
     let received_at = Instant::now();
@@ -1917,7 +1950,7 @@ fn check_handoff_retry_after_blocked_commit(blocked_commit: HandoffCommit) {
     assert_eq!(retained.recorded(&authority), Some(retained_after_failure));
     assert!(receiver.request().is_some());
 
-    reader.rollback().unwrap();
+    lock.rollback().unwrap();
     assert_eq!(
         receiver.accept_response_with_retained_history(
             &response,

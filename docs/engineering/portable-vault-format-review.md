@@ -1009,7 +1009,14 @@ The fixture covers process exit with SQLite rollback journalling.
 Power loss and native storage still need evidence.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
-### Checkpoint commits blocked by a reader
+### Checkpoint store lock contention
+
+A writer holding an immediate transaction on either store prevents
+handoff from starting a write transaction on that store. The host
+tests reproduced a `DatabaseBusy` panic for each store. The receiver
+now returns an error identifying the unavailable store. Both stores
+keep their previous checkpoint and the same signed reply succeeds
+after the writer releases the lock.
 
 The host tests keep a read transaction open in rollback journal
 mode. SQLite lets the receiver stage both writes, then returns
