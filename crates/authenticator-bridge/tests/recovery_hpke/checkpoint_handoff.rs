@@ -1948,6 +1948,75 @@ fn pending_handoff_checks_the_checkpoint_advanced_by_another_handoff() {
 }
 
 #[test]
+fn handoffs_keep_retained_checkpoints_independent_across_authorities() {
+    let directory = tempfile::tempdir().unwrap();
+    let history_path = directory.path().join("destination.sqlite");
+    let retained_path = directory.path().join(RETAINED_CHECKPOINTS_FILE_NAME);
+    let mut origin = CheckpointHistory::open(&directory.path().join("source.sqlite"));
+    let mut history = CheckpointHistory::open(&history_path);
+    let mut retained = CheckpointHistory::open(&retained_path);
+    let authority = fixture_authority().verifying_key();
+    let other_authority_signer = synthetic_sender_authority(&format!("{}vote", "zoo ".repeat(23)));
+    let other_authority = other_authority_signer.verifying_key();
+    let source_signer = SigningKey::from_bytes(&[0x41; 32]);
+    let source = source_signer.verifying_key();
+    let first_revision = history
+        .provision_source_pin(&TrustedSourcePin::for_source(authority, &source))
+        .unwrap();
+    let other_revision = history
+        .provision_source_pin(&TrustedSourcePin::for_source(other_authority, &source))
+        .unwrap();
+
+    let (_, current) = shared_revocation_checkpoint();
+    let mut other_current = current.clone();
+    other_current.revoked_senders.pop();
+    let other_older = signed_at(
+        &other_current,
+        current.sequence - 1,
+        &other_authority_signer,
+    );
+    let other_current = signed_at(&other_current, current.sequence, &other_authority_signer);
+    let first_identity = current.verify(&authority, None).unwrap();
+    let other_identity = other_current.verify(&other_authority, None).unwrap();
+    assert_ne!(first_identity.digest, other_identity.digest);
+
+    let received_at = Instant::now();
+    let expires_at = received_at + Duration::from_secs(60);
+    for (authority, revision, checkpoint) in [
+        (authority, &first_revision, &current),
+        (other_authority, &other_revision, &other_older),
+        (other_authority, &other_revision, &other_current),
+    ] {
+        assert_eq!(origin.remember(&authority, checkpoint), Ok(true));
+        let mut receiver =
+            HandoffReceiver::start_from_history(&history, authority, revision, source, expires_at)
+                .unwrap();
+        let offer =
+            CheckpointHandoff::issue(receiver.request().unwrap(), &origin, &source_signer).unwrap();
+        let response = offer.to_bytes_with_checkpoint(checkpoint).unwrap();
+        assert_eq!(
+            receiver.accept_response_with_retained_history(
+                &response,
+                revision,
+                Some(&mut retained),
+                received_at,
+                &mut history
+            ),
+            Ok(true)
+        );
+    }
+
+    drop(history);
+    drop(retained);
+    let history = CheckpointHistory::open(&history_path);
+    let retained = CheckpointHistory::open(&retained_path);
+    for store in [&history, &retained] {
+        assert_eq!(store.recorded(&authority), Some(first_identity));
+        assert_eq!(store.recorded(&other_authority), Some(other_identity));
+    }
+}
+
+#[test]
 fn interrupted_handoff_keeps_the_retained_checkpoint_until_retry() {
     let directory = tempfile::tempdir().unwrap();
     let destination_path = directory.path().join("destination.sqlite");

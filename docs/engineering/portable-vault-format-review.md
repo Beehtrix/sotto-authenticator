@@ -1027,6 +1027,18 @@ the retained sequence check let the stale reply consume the challenge
 and failed the test.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
+### Retained checkpoints for separate recovery authorities
+
+The host test provisions the same source key for two recovery
+authorities in one destination history. After the first authority's
+handoff saves its checkpoint, the second authority can start at a
+lower sequence and then advance to the same sequence with a different
+digest. Both stores reopen with each authority's own checkpoint.
+
+Using the first authority's retained sequence for the second made the
+second authority's initial handoff fail as stale.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
 ### Interrupted handoff checkpoint write
 
 A child writer verifies a newer checkpoint, commits the retained
