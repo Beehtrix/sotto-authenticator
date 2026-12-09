@@ -379,6 +379,12 @@ struct CheckpointHandoff {
 }
 
 #[derive(Debug)]
+enum HandoffIssueError {
+    MissingCheckpoint,
+    CheckpointReadFailed,
+}
+
+#[derive(Debug)]
 enum HandoffStartError {
     MissingSourcePin,
     SourcePinUnavailable,
@@ -529,10 +535,12 @@ impl CheckpointHandoff {
         request: &HandoffRequest,
         history: &CheckpointHistory,
         source: &SigningKey,
-    ) -> Option<Self> {
-        let checkpoint = history.recorded(&request.authority)?;
+    ) -> Result<Self, HandoffIssueError> {
+        let checkpoint = CheckpointHistory::try_read(&history.0, &request.authority)
+            .map_err(|_| HandoffIssueError::CheckpointReadFailed)?
+            .ok_or(HandoffIssueError::MissingCheckpoint)?;
         let signature = source.sign(&handoff_transcript(request, checkpoint));
-        Some(Self {
+        Ok(Self {
             checkpoint,
             signature,
         })
@@ -1735,6 +1743,62 @@ fn restored_history_checks_the_retained_checkpoint_when_the_pin_matches() {
 }
 
 #[test]
+fn handoff_can_retry_when_the_source_checkpoint_read_fails() {
+    let directory = tempfile::tempdir().unwrap();
+    let source_path = directory.path().join("source.sqlite");
+    let mut origin = CheckpointHistory::open(&source_path);
+    let mut destination = CheckpointHistory::open(&directory.path().join("destination.sqlite"));
+    let authority = fixture_authority().verifying_key();
+    let source_signer = SigningKey::from_bytes(&[0x41; 32]);
+    let source = source_signer.verifying_key();
+    let pin = TrustedSourcePin::for_source(authority, &source);
+    let revision = destination.provision_source_pin(&pin).unwrap();
+    let received_at = Instant::now();
+    let mut receiver = HandoffReceiver::start_from_history(
+        &destination,
+        authority,
+        &revision,
+        source,
+        received_at + Duration::from_secs(60),
+    )
+    .unwrap();
+    let request = receiver.request().unwrap();
+    assert!(matches!(
+        CheckpointHandoff::issue(request, &origin, &source_signer),
+        Err(HandoffIssueError::MissingCheckpoint)
+    ));
+
+    let (_, current) = shared_revocation_checkpoint();
+    assert_eq!(origin.remember(&authority, &current), Ok(true));
+    let fault_connection = Connection::open(&source_path).unwrap();
+    fault_connection
+        .execute_batch("ALTER TABLE revocation_history RENAME TO saved_revocation_history")
+        .unwrap();
+    assert!(matches!(
+        CheckpointHandoff::issue(request, &origin, &source_signer),
+        Err(HandoffIssueError::CheckpointReadFailed)
+    ));
+    assert_eq!(destination.recorded(&authority), None);
+
+    fault_connection
+        .execute_batch("ALTER TABLE saved_revocation_history RENAME TO revocation_history")
+        .unwrap();
+    let offer = CheckpointHandoff::issue(request, &origin, &source_signer).unwrap();
+    let response = offer.to_bytes_with_checkpoint(&current).unwrap();
+    assert_eq!(
+        receiver.accept_response(
+            &response,
+            &revision,
+            received_at + Duration::from_secs(1),
+            &mut destination
+        ),
+        Ok(true)
+    );
+    assert_eq!(destination.recorded(&authority), Some(offer.checkpoint));
+    assert!(receiver.request().is_none());
+}
+
+#[test]
 fn pending_handoff_checks_the_checkpoint_advanced_by_another_handoff() {
     let directory = tempfile::tempdir().unwrap();
     let history_path = directory.path().join("destination.sqlite");
@@ -2329,7 +2393,10 @@ fn fresh_history_requires_the_checkpoint_selected_for_its_challenge() {
 
     let origin = CheckpointHistory::open(&source_path);
     let handoff = CheckpointHandoff::issue(request, &origin, &source_signer).unwrap();
-    assert!(CheckpointHandoff::issue(&different_request, &origin, &source_signer).is_none());
+    assert!(matches!(
+        CheckpointHandoff::issue(&different_request, &origin, &source_signer),
+        Err(HandoffIssueError::MissingCheckpoint)
+    ));
     assert_eq!(
         handoff.verify(&different_request, &trusted_source, &current),
         Err(HandoffError::InvalidSourceProof)

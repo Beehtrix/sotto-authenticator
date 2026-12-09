@@ -782,6 +782,16 @@ the pinned Rust 1.99.0 toolchain.
 The proof covers the state held by the trusted source for that
 challenge.
 
+### Source checkpoint unavailable during handoff
+
+The host source distinguishes an authority with no checkpoint from
+a failed checkpoint lookup. Both return an error before signing.
+Temporarily renaming the source checkpoint table reproduced a panic
+at the lookup before the fix. After the table is restored, the
+source can sign a response to the same challenge and the receiver
+can save it.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
 ### Single-use checkpoint handoff challenge
 
 The host receiver holds one pending challenge in memory and generates
