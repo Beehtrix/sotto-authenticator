@@ -1043,9 +1043,9 @@ second authority's initial handoff fail as stale.
 
 A child writer verifies a newer checkpoint, commits the retained
 store and flushes the uncommitted history pages before exiting. The
-parent finds a rollback journal and reopens both files. History
-recovers the previous checkpoint and the retained store keeps the
-newer identity.
+parent checks for a non-empty history journal before reopening.
+History recovers the previous checkpoint and the retained store
+keeps the newer identity.
 
 The receiver issues a fresh challenge with the same source pin. An
 older signed reply fails against the retained checkpoint. A reply
@@ -1053,7 +1053,9 @@ matching the retained identity repairs history and survives reopening.
 Committing history before exit or rolling back the retained update
 failed the corresponding readback assertion.
 
-The fixture covers process exit with SQLite rollback journalling.
+The fixture runs in rollback journal and write-ahead logging (WAL)
+modes. In WAL mode both stores leave non-empty logs after writer
+exit, and skipping the history flush fails the journal assertion.
 Power loss and native storage still need evidence.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 

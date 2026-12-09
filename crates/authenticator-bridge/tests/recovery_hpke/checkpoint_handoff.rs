@@ -2018,6 +2018,15 @@ fn handoffs_keep_retained_checkpoints_independent_across_authorities() {
 
 #[test]
 fn interrupted_handoff_keeps_the_retained_checkpoint_until_retry() {
+    check_interrupted_checkpoint_handoff("delete", "sqlite-journal");
+}
+
+#[test]
+fn interrupted_handoff_keeps_the_retained_checkpoint_in_wal_mode() {
+    check_interrupted_checkpoint_handoff("wal", "sqlite-wal");
+}
+
+fn check_interrupted_checkpoint_handoff(journal_mode: &str, journal_extension: &str) {
     let directory = tempfile::tempdir().unwrap();
     let destination_path = directory.path().join("destination.sqlite");
     let retained_path = directory.path().join(RETAINED_CHECKPOINTS_FILE_NAME);
@@ -2032,16 +2041,25 @@ fn interrupted_handoff_keeps_the_retained_checkpoint_until_retry() {
     let current_identity = current.verify(&authority, None).unwrap();
 
     let mut history = CheckpointHistory::open(&destination_path);
-    history
-        .0
-        .execute_batch("PRAGMA journal_mode = DELETE")
-        .unwrap();
+    let mut retained = CheckpointHistory::open(&retained_path);
+    for store in [&history, &retained] {
+        let active_mode = store
+            .0
+            .pragma_update_and_check(None, "journal_mode", journal_mode, |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap();
+        assert_eq!(active_mode, journal_mode);
+    }
     let trusted_revision = history.provision_source_pin(&pin).unwrap();
     assert_eq!(history.remember(&authority, &previous), Ok(true));
-    let mut retained = CheckpointHistory::open(&retained_path);
     assert_eq!(retained.remember(&authority, &previous), Ok(true));
     drop(history);
     drop(retained);
+    let history_journal = destination_path.with_extension(journal_extension);
+    let retained_journal = retained_path.with_extension(journal_extension);
+    assert!(!history_journal.exists());
+    assert!(!retained_journal.exists());
 
     let writer = run_writer(
         "checkpoint_history::handoff::interrupt_retained_checkpoint_handoff_writer",
@@ -2054,7 +2072,8 @@ fn interrupted_handoff_keeps_the_retained_checkpoint_until_retry() {
         String::from_utf8_lossy(&writer.stdout),
         String::from_utf8_lossy(&writer.stderr)
     );
-    let journal_exists = destination_path.with_extension("sqlite-journal").is_file();
+    let history_journal_has_bytes = history_journal.metadata().is_ok_and(|file| file.len() > 0);
+    let retained_journal_has_bytes = retained_journal.metadata().is_ok_and(|file| file.len() > 0);
     let mut history = CheckpointHistory::open(&destination_path);
     assert_eq!(
         history.recorded(&authority),
@@ -2062,8 +2081,8 @@ fn interrupted_handoff_keeps_the_retained_checkpoint_until_retry() {
         "history must recover the previous checkpoint after writer exit"
     );
     assert!(
-        journal_exists,
-        "the interrupted checkpoint writer must leave a rollback journal"
+        history_journal_has_bytes,
+        "the interrupted checkpoint writer must leave a non-empty history journal"
     );
     let mut retained = CheckpointHistory::open(&retained_path);
     assert_eq!(
@@ -2071,6 +2090,12 @@ fn interrupted_handoff_keeps_the_retained_checkpoint_until_retry() {
         Some(current_identity),
         "the retained checkpoint must survive writer exit"
     );
+    if journal_mode == "wal" {
+        assert!(
+            retained_journal_has_bytes,
+            "the committed retained checkpoint must leave a non-empty WAL"
+        );
+    }
 
     let received_at = Instant::now();
     let mut receiver = HandoffReceiver::start_from_history(
