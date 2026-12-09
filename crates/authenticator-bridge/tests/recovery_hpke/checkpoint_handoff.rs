@@ -1182,15 +1182,27 @@ fn source_key_replacement_requires_authorisation_for_the_exact_revision() {
 
 #[test]
 fn interrupted_source_key_replacement_requires_a_matching_retry() {
+    check_interrupted_source_key_replacement("delete", "sqlite-journal");
+}
+
+#[test]
+fn interrupted_source_key_replacement_requires_a_matching_retry_in_wal_mode() {
+    check_interrupted_source_key_replacement("wal", "sqlite-wal");
+}
+
+fn check_interrupted_source_key_replacement(journal_mode: &str, journal_extension: &str) {
     let directory = tempfile::tempdir().unwrap();
     let destination_path = directory.path().join("destination.sqlite");
     let retained_path = directory.path().join(RETAINED_PINS_FILE_NAME);
     let mut origin = CheckpointHistory::open(&directory.path().join("source.sqlite"));
     let mut destination = CheckpointHistory::open(&destination_path);
-    destination
+    let active_mode = destination
         .0
-        .execute_batch("PRAGMA journal_mode = DELETE")
+        .pragma_update_and_check(None, "journal_mode", journal_mode, |row| {
+            row.get::<_, String>(0)
+        })
         .unwrap();
+    assert_eq!(active_mode, journal_mode);
     let retained = RetainedPinRevisions::open(&retained_path).unwrap();
     let authority_signer = fixture_authority();
     let authority = authority_signer.verifying_key();
@@ -1287,6 +1299,11 @@ fn interrupted_source_key_replacement_requires_a_matching_retry() {
     .unwrap();
     drop(destination);
     drop(retained);
+    let journal_path = destination_path.with_extension(journal_extension);
+    assert!(
+        !journal_path.exists(),
+        "the closed history must leave no journal before the writer starts"
+    );
     let writer = run_writer(
         "checkpoint_history::handoff::interrupt_source_pin_replacement_writer",
         &destination_path,
@@ -1299,14 +1316,19 @@ fn interrupted_source_key_replacement_requires_a_matching_retry() {
         String::from_utf8_lossy(&writer.stderr)
     );
     assert!(
-        destination_path.with_extension("sqlite-journal").is_file(),
-        "the interrupted replacement writer must leave a rollback journal"
+        journal_path
+            .metadata()
+            .is_ok_and(|journal| journal.len() > 0),
+        "the interrupted replacement writer must leave a non-empty {journal_mode} journal"
     );
 
     let mut destination = CheckpointHistory::open(&destination_path);
     let retained = RetainedPinRevisions::open(&retained_path).unwrap();
     let stored = CheckpointHistory::read_source_pin(&destination.0, authority).unwrap();
-    assert!(stored.as_ref() == Some(&previous));
+    assert!(
+        stored.as_ref() == Some(&previous),
+        "the reopened history must recover the previous source pin in {journal_mode} mode"
+    );
     let trusted_revision = retained
         .read(authority)
         .unwrap()

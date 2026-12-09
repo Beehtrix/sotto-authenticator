@@ -1017,6 +1017,12 @@ history pin and the retained store still holds the replacement. The
 receiver refuses a handoff while the revisions differ. Retrying the
 same signed message commits the exact retained revision.
 
+The fixture runs the interruption in rollback journal and write-ahead
+logging (WAL) modes. It checks the requested mode and requires a
+non-empty journal before reopening history. In WAL mode, committing
+before the child exits advanced the reopened history pin. Skipping
+the cache flush left no non-empty WAL. Both changes failed the test.
+
 Committing in the child failed the rollback journal assertion. Removing
 the receiver's retained revision check failed the handoff start
 assertion. The fixture also rejects a pin for another authority and a
