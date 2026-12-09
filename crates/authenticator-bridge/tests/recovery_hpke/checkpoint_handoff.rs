@@ -376,6 +376,7 @@ enum HandoffError {
     CheckpointMismatch,
     InvalidCheckpoint(CheckpointError),
     RetainedCheckpointCommitFailed,
+    HistoryCommitFailed,
 }
 
 impl HandoffReceiver {
@@ -482,9 +483,11 @@ impl HandoffReceiver {
         let verified = handoff.verify(request, &self.trusted_source, candidate)?;
         let result = destination
             .stage_handoff(&self.source_pin, verified, retained_history)
-            .map(|(staged, advanced)| {
-                staged.commit().unwrap();
-                advanced
+            .and_then(|(staged, advanced)| {
+                staged
+                    .commit()
+                    .map_err(|_| HandoffError::HistoryCommitFailed)?;
+                Ok(advanced)
             });
         if matches!(&result, Ok(_) | Err(HandoffError::SourcePinChanged)) {
             self.pending = None;
@@ -1827,17 +1830,33 @@ fn interrupt_retained_checkpoint_handoff_writer() {
 
 #[test]
 fn handoff_can_retry_when_a_reader_blocks_the_retained_checkpoint_commit() {
+    check_handoff_retry_after_blocked_commit(HandoffCommit::Retained);
+}
+
+#[test]
+fn handoff_can_retry_when_a_reader_blocks_the_history_commit() {
+    check_handoff_retry_after_blocked_commit(HandoffCommit::History);
+}
+
+enum HandoffCommit {
+    Retained,
+    History,
+}
+
+fn check_handoff_retry_after_blocked_commit(blocked_commit: HandoffCommit) {
     let directory = tempfile::tempdir().unwrap();
     let history_path = directory.path().join("destination.sqlite");
     let retained_path = directory.path().join(RETAINED_CHECKPOINTS_FILE_NAME);
     let mut origin = CheckpointHistory::open(&directory.path().join("source.sqlite"));
     let mut history = CheckpointHistory::open(&history_path);
     let mut retained = CheckpointHistory::open(&retained_path);
-    retained
-        .0
-        .execute_batch("PRAGMA journal_mode = DELETE")
-        .unwrap();
-    retained.0.busy_timeout(Duration::ZERO).unwrap();
+    for store in [&history, &retained] {
+        store
+            .0
+            .execute_batch("PRAGMA journal_mode = DELETE")
+            .unwrap();
+        store.0.busy_timeout(Duration::ZERO).unwrap();
+    }
     let authority_signer = fixture_authority();
     let authority = authority_signer.verifying_key();
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
@@ -1847,12 +1866,25 @@ fn handoff_can_retry_when_a_reader_blocks_the_retained_checkpoint_commit() {
     let (_, current) = shared_revocation_checkpoint();
     let previous = signed_at(&current, current.sequence - 1, &authority_signer);
     let previous_identity = previous.verify(&authority, None).unwrap();
+    let current_identity = current.verify(&authority, None).unwrap();
     assert_eq!(history.remember(&authority, &previous), Ok(true));
     assert_eq!(retained.remember(&authority, &previous), Ok(true));
     assert_eq!(origin.remember(&authority, &current), Ok(true));
 
+    let (reader_path, expected_error, retained_after_failure) = match blocked_commit {
+        HandoffCommit::Retained => (
+            &retained_path,
+            HandoffError::RetainedCheckpointCommitFailed,
+            previous_identity,
+        ),
+        HandoffCommit::History => (
+            &history_path,
+            HandoffError::HistoryCommitFailed,
+            current_identity,
+        ),
+    };
     // A read transaction lets the writer stage changes but blocks its commit.
-    let mut reader_connection = CheckpointHistory::open(&retained_path);
+    let mut reader_connection = CheckpointHistory::open(reader_path);
     let reader = reader_connection.0.transaction().unwrap();
     assert_eq!(
         CheckpointHistory::read(&reader, &authority),
@@ -1879,10 +1911,10 @@ fn handoff_can_retry_when_a_reader_blocks_the_retained_checkpoint_commit() {
             received_at,
             &mut history
         ),
-        Err(HandoffError::RetainedCheckpointCommitFailed)
+        Err(expected_error)
     );
     assert_eq!(history.recorded(&authority), Some(previous_identity));
-    assert_eq!(retained.recorded(&authority), Some(previous_identity));
+    assert_eq!(retained.recorded(&authority), Some(retained_after_failure));
     assert!(receiver.request().is_some());
 
     reader.rollback().unwrap();

@@ -1009,17 +1009,20 @@ The fixture covers process exit with SQLite rollback journalling.
 Power loss and native storage still need evidence.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
-### Retained checkpoint commit blocked by a reader
+### Checkpoint commits blocked by a reader
 
-The host test keeps a read transaction open on the retained store in
-rollback journal mode. SQLite lets the receiver stage both writes,
-then returns `DatabaseBusy` at the retained commit. The previous
-fixture panicked at that point. The receiver now returns a commit
-error, and both stores keep their previous checkpoint.
+The host tests keep a read transaction open in rollback journal
+mode. SQLite lets the receiver stage both writes, then returns
+`DatabaseBusy` at the commit blocked by the reader. Both commit
+failures previously caused a panic. The receiver now returns an
+error identifying the commit that failed.
 
-After the reader releases its transaction, the same signed reply
-succeeds on the still-pending challenge. Both databases reopen at the
-newer checkpoint.
+If the retained commit fails, both stores keep their previous
+checkpoint. If the history commit fails, history rolls back and the
+retained store keeps the newer checkpoint. In both cases, the
+challenge stays pending. After the reader releases its transaction,
+the same signed reply succeeds and both databases reopen at the newer
+checkpoint.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
 ### Interrupted source pin reinstatement
