@@ -910,6 +910,18 @@ Keeping the challenge open let the same response seed history after
 the pin was reinstated. Both regressions failed the test.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
+### Source pin lookup failure during a handoff
+
+The host test temporarily renames the destination's source pin
+table. The receiver reports the pin as unavailable at challenge
+creation and again when a signed reply arrives for a pending
+challenge. Both checkpoint stores stay empty until the table becomes
+readable. The same signed reply then completes the pending handoff.
+
+Treating a failed lookup as a missing or changed pin failed the test.
+A confirmed pin withdrawal still closes the pending challenge.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
 ### Source pin reinstatement during a handoff
 
 SQLite assigns each inserted pin a generation. The receiver retains

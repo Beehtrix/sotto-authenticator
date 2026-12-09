@@ -779,6 +779,69 @@ fn checkpoint_handoff_uses_the_source_pin_in_reopened_history() {
 }
 
 #[test]
+fn handoff_can_retry_when_the_destination_source_pin_read_fails() {
+    let directory = tempfile::tempdir().unwrap();
+    let destination_path = directory.path().join("destination.sqlite");
+    let mut origin = CheckpointHistory::open(&directory.path().join("source.sqlite"));
+    let mut destination = CheckpointHistory::open(&destination_path);
+    let mut retained =
+        CheckpointHistory::open(&directory.path().join(RETAINED_CHECKPOINTS_FILE_NAME));
+    let authority = fixture_authority().verifying_key();
+    let source_signer = SigningKey::from_bytes(&[0x41; 32]);
+    let source = source_signer.verifying_key();
+    let pin = TrustedSourcePin::for_source(authority, &source);
+    let revision = destination.provision_source_pin(&pin).unwrap();
+    let (_, checkpoint) = shared_revocation_checkpoint();
+    assert_eq!(origin.remember(&authority, &checkpoint), Ok(true));
+    let received_at = Instant::now();
+    let expires_at = received_at + Duration::from_secs(60);
+    let mut receiver =
+        HandoffReceiver::start_from_history(&destination, authority, &revision, source, expires_at)
+            .unwrap();
+    let offer =
+        CheckpointHandoff::issue(receiver.request().unwrap(), &origin, &source_signer).unwrap();
+    let response = offer.to_bytes_with_checkpoint(&checkpoint).unwrap();
+
+    let fault_connection = Connection::open(&destination_path).unwrap();
+    fault_connection
+        .execute_batch("ALTER TABLE trusted_handoff_sources RENAME TO saved_handoff_sources")
+        .unwrap();
+    assert!(matches!(
+        HandoffReceiver::start_from_history(&destination, authority, &revision, source, expires_at),
+        Err(HandoffStartError::SourcePinUnavailable)
+    ));
+    assert_eq!(
+        receiver.accept_response_with_retained_history(
+            &response,
+            &revision,
+            Some(&mut retained),
+            received_at,
+            &mut destination
+        ),
+        Err(HandoffError::SourcePinUnavailable)
+    );
+    assert_eq!(destination.recorded(&authority), None);
+    assert_eq!(retained.recorded(&authority), None);
+
+    fault_connection
+        .execute_batch("ALTER TABLE saved_handoff_sources RENAME TO trusted_handoff_sources")
+        .unwrap();
+    assert_eq!(
+        receiver.accept_response_with_retained_history(
+            &response,
+            &revision,
+            Some(&mut retained),
+            received_at + Duration::from_secs(1),
+            &mut destination
+        ),
+        Ok(true)
+    );
+    assert!(receiver.request().is_none());
+    assert_eq!(destination.recorded(&authority), Some(offer.checkpoint));
+    assert_eq!(retained.recorded(&authority), Some(offer.checkpoint));
+}
+
+#[test]
 fn withdrawing_a_source_pin_invalidates_a_pending_checkpoint_handoff() {
     let directory = tempfile::tempdir().unwrap();
     let destination_path = directory.path().join("destination.sqlite");
