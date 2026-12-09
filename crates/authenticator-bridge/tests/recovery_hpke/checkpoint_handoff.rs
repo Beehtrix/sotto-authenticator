@@ -334,7 +334,9 @@ impl CheckpointHistory {
             Self::stage_verified_checkpoint(&retained_tx, authority, latest)
                 .map_err(HandoffError::InvalidCheckpoint)?;
             // Commit the minimum first so a history rollback cannot lose an accepted checkpoint.
-            retained_tx.commit().unwrap();
+            retained_tx
+                .commit()
+                .map_err(|_| HandoffError::RetainedCheckpointCommitFailed)?;
         }
         Ok((tx, advanced))
     }
@@ -373,6 +375,7 @@ enum HandoffError {
     SourcePinChanged,
     CheckpointMismatch,
     InvalidCheckpoint(CheckpointError),
+    RetainedCheckpointCommitFailed,
 }
 
 impl HandoffReceiver {
@@ -1820,6 +1823,86 @@ fn interrupt_retained_checkpoint_handoff_writer() {
     staged.cache_flush().unwrap();
     // Exit after saving the retained checkpoint so reopening must recover history.
     std::process::exit(INTERRUPTED_EXIT);
+}
+
+#[test]
+fn handoff_can_retry_when_a_reader_blocks_the_retained_checkpoint_commit() {
+    let directory = tempfile::tempdir().unwrap();
+    let history_path = directory.path().join("destination.sqlite");
+    let retained_path = directory.path().join(RETAINED_CHECKPOINTS_FILE_NAME);
+    let mut origin = CheckpointHistory::open(&directory.path().join("source.sqlite"));
+    let mut history = CheckpointHistory::open(&history_path);
+    let mut retained = CheckpointHistory::open(&retained_path);
+    retained
+        .0
+        .execute_batch("PRAGMA journal_mode = DELETE")
+        .unwrap();
+    retained.0.busy_timeout(Duration::ZERO).unwrap();
+    let authority_signer = fixture_authority();
+    let authority = authority_signer.verifying_key();
+    let source_signer = SigningKey::from_bytes(&[0x41; 32]);
+    let trusted_source = source_signer.verifying_key();
+    let pin = TrustedSourcePin::for_source(authority, &trusted_source);
+    let trusted_revision = history.provision_source_pin(&pin).unwrap();
+    let (_, current) = shared_revocation_checkpoint();
+    let previous = signed_at(&current, current.sequence - 1, &authority_signer);
+    let previous_identity = previous.verify(&authority, None).unwrap();
+    assert_eq!(history.remember(&authority, &previous), Ok(true));
+    assert_eq!(retained.remember(&authority, &previous), Ok(true));
+    assert_eq!(origin.remember(&authority, &current), Ok(true));
+
+    // A read transaction lets the writer stage changes but blocks its commit.
+    let mut reader_connection = CheckpointHistory::open(&retained_path);
+    let reader = reader_connection.0.transaction().unwrap();
+    assert_eq!(
+        CheckpointHistory::read(&reader, &authority),
+        Some(previous_identity)
+    );
+    let received_at = Instant::now();
+    let mut receiver = HandoffReceiver::start_from_history(
+        &history,
+        authority,
+        &trusted_revision,
+        trusted_source,
+        received_at + Duration::from_secs(60),
+    )
+    .unwrap();
+    let offer =
+        CheckpointHandoff::issue(receiver.request().unwrap(), &origin, &source_signer).unwrap();
+    let response = offer.to_bytes_with_checkpoint(&current).unwrap();
+
+    assert_eq!(
+        receiver.accept_response_with_retained_history(
+            &response,
+            &trusted_revision,
+            Some(&mut retained),
+            received_at,
+            &mut history
+        ),
+        Err(HandoffError::RetainedCheckpointCommitFailed)
+    );
+    assert_eq!(history.recorded(&authority), Some(previous_identity));
+    assert_eq!(retained.recorded(&authority), Some(previous_identity));
+    assert!(receiver.request().is_some());
+
+    reader.rollback().unwrap();
+    assert_eq!(
+        receiver.accept_response_with_retained_history(
+            &response,
+            &trusted_revision,
+            Some(&mut retained),
+            received_at + Duration::from_secs(1),
+            &mut history
+        ),
+        Ok(true)
+    );
+    assert!(receiver.request().is_none());
+    drop(history);
+    drop(retained);
+    let history = CheckpointHistory::open(&history_path);
+    let retained = CheckpointHistory::open(&retained_path);
+    assert_eq!(history.recorded(&authority), Some(offer.checkpoint));
+    assert_eq!(retained.recorded(&authority), Some(offer.checkpoint));
 }
 
 #[test]
