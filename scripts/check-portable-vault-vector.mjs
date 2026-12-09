@@ -71,7 +71,21 @@ const replaced = Buffer.from(envelope);
 Buffer.from(replacementWrappingRecordHex, 'hex').copy(replaced, 40);
 const rewrappedDataKey = unwrapDataKey(replaced);
 assert.deepEqual(rewrappedDataKey, dataKey);
-assert.throws(() => openPayload(rewrappedDataKey, replaced), /unable to authenticate/i);
+
+// OpenSSL words a GCM tag mismatch differently across versions: 3.x says
+// "Unsupported state or unable to authenticate data", 4.x says "bad decrypt".
+// Both mean the payload was rejected; any other error must still fail the check.
+const authenticationFailure = /unable to authenticate|bad decrypt/i;
+function isAuthenticationFailure(error) {
+  return error instanceof Error && authenticationFailure.test(error.message);
+}
+assert.equal(isAuthenticationFailure(new Error('bad decrypt')), true);
+assert.equal(
+  isAuthenticationFailure(new Error('Unsupported state or unable to authenticate data')),
+  true,
+);
+assert.equal(isAuthenticationFailure(new TypeError('unrelated failure')), false);
+assert.throws(() => openPayload(rewrappedDataKey, replaced), isAuthenticationFailure);
 console.log('Payload authentication rejected the substituted wrapping record.');
 
 assert.equal(sizeLimit.plaintextBytes, 1024 * 1024);
