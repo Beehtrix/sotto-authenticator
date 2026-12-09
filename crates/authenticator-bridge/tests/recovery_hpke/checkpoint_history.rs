@@ -21,6 +21,11 @@ const INTERRUPTED_EXIT: i32 = 85;
 
 struct CheckpointHistory(Connection);
 
+enum CheckpointStageError {
+    InvalidCheckpoint(CheckpointError),
+    Write(rusqlite::Error),
+}
+
 impl CheckpointHistory {
     fn open(path: &Path) -> Self {
         let connection = Connection::open(path).unwrap();
@@ -71,17 +76,24 @@ impl CheckpointHistory {
         checkpoint: &SignedRevocationCheckpoint,
     ) -> Result<bool, CheckpointError> {
         let verified = checkpoint.verify(authority, None)?;
-        Self::stage_verified_checkpoint(tx, authority, verified)
+        Self::stage_verified_checkpoint(tx, authority, verified).map_err(|error| match error {
+            CheckpointStageError::InvalidCheckpoint(error) => error,
+            CheckpointStageError::Write(error) => {
+                panic!("fixture checkpoint write failed: {error}")
+            }
+        })
     }
 
     fn stage_verified_checkpoint(
         tx: &Transaction<'_>,
         authority: &VerifyingKey,
         verified: CheckpointIdentity,
-    ) -> Result<bool, CheckpointError> {
+    ) -> Result<bool, CheckpointStageError> {
         // The writer holds the transaction across the comparison and update.
         if let Some(recorded) = Self::read(tx, authority) {
-            verified.check_for_conflict(recorded)?;
+            verified
+                .check_for_conflict(recorded)
+                .map_err(CheckpointStageError::InvalidCheckpoint)?;
             if verified.sequence <= recorded.sequence {
                 return Ok(false);
             }
@@ -91,7 +103,7 @@ impl CheckpointHistory {
              ON CONFLICT(authority) DO UPDATE SET sequence = excluded.sequence, digest = excluded.digest",
             params![authority.as_bytes(), verified.sequence.to_be_bytes(), verified.digest],
         )
-        .unwrap();
+        .map_err(CheckpointStageError::Write)?;
         Ok(true)
     }
 

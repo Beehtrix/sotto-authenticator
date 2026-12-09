@@ -1032,6 +1032,18 @@ the same signed reply succeeds and both databases reopen at the newer
 checkpoint.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
+### Checkpoint writes rejected by SQLite
+
+The host tests use a SQLite trigger to reject the checkpoint update
+after both write transactions start. Rejection in either store
+previously caused a panic. The receiver now returns a write error
+and both stores keep their previous checkpoint, even when history
+was already staged before the retained write failed.
+
+Removing the trigger lets the same signed reply complete the pending
+handoff. Both stores reopen at the newer checkpoint.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
 ### Interrupted source pin reinstatement
 
 The host fixture stages reinstatement of the same source pin in a
