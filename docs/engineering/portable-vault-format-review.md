@@ -991,6 +991,20 @@ The test assumes the separate checkpoint copy survives history
 restoration. Protection on mobile still needs evidence.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
+### Retained checkpoint updates during a pending handoff
+
+The host test signs a reply for one challenge, then completes a
+second handoff on separate SQLite connections. The second handoff
+advances the checkpoint in both stores. When the old reply arrives,
+the first receiver checks the newer retained sequence and rejects
+the reply as stale.
+
+The first challenge stays pending. A fresh reply matching the current
+checkpoint completes it without advancing history again. Removing
+the retained sequence check let the stale reply consume the challenge
+and failed the test.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
 ### Interrupted handoff checkpoint write
 
 A child writer verifies a newer checkpoint, commits the retained
