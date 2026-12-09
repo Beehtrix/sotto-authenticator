@@ -988,8 +988,25 @@ history and consumes the challenge. Omitting the retained checkpoint
 or comparing its sequence alone failed the test.
 
 The test assumes the separate checkpoint copy survives history
-restoration. Process exit between the two commits and protection on
-mobile still need evidence.
+restoration. Protection on mobile still needs evidence.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
+### Interrupted handoff checkpoint write
+
+A child writer verifies a newer checkpoint, commits the retained
+store and flushes the uncommitted history pages before exiting. The
+parent finds a rollback journal and reopens both files. History
+recovers the previous checkpoint and the retained store keeps the
+newer identity.
+
+The receiver issues a fresh challenge with the same source pin. An
+older signed reply fails against the retained checkpoint. A reply
+matching the retained identity repairs history and survives reopening.
+Committing history before exit or rolling back the retained update
+failed the corresponding readback assertion.
+
+The fixture covers process exit with SQLite rollback journalling.
+Power loss and native storage still need evidence.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
 ### Interrupted source pin reinstatement

@@ -24,6 +24,7 @@ const HANDOFF_RESPONSE_BYTES: usize = 8 + 32 + 64;
 const SOURCE_PIN_REPLACEMENT_BYTES: usize = 32 + 32 + 64;
 const MAX_HANDOFF_REVOKED_SENDERS: u8 = 64;
 const RETAINED_PINS_FILE_NAME: &str = "retained-pins.sqlite";
+const RETAINED_CHECKPOINTS_FILE_NAME: &str = "retained-checkpoints.sqlite";
 const SOURCE_PIN_REPLACEMENT_FILE_NAME: &str = "replacement.bin";
 
 struct HandoffRequest {
@@ -288,12 +289,12 @@ impl CheckpointHistory {
             .optional()
     }
 
-    fn remember_handoff(
+    fn stage_handoff(
         &mut self,
         expected_pin: &StoredSourcePin,
         checkpoint: CheckpointIdentity,
         retained_history: Option<&mut CheckpointHistory>,
-    ) -> Result<bool, HandoffError> {
+    ) -> Result<(Transaction<'_>, bool), HandoffError> {
         // Hold the write transaction across the pin check and the checkpoint write.
         let tx = self
             .0
@@ -335,8 +336,7 @@ impl CheckpointHistory {
             // Commit the minimum first so a history rollback cannot lose an accepted checkpoint.
             retained_tx.commit().unwrap();
         }
-        tx.commit().unwrap();
-        Ok(advanced)
+        Ok((tx, advanced))
     }
 }
 
@@ -477,7 +477,12 @@ impl HandoffReceiver {
             return Err(HandoffError::SourcePinRevisionMismatch);
         }
         let verified = handoff.verify(request, &self.trusted_source, candidate)?;
-        let result = destination.remember_handoff(&self.source_pin, verified, retained_history);
+        let result = destination
+            .stage_handoff(&self.source_pin, verified, retained_history)
+            .map(|(staged, advanced)| {
+                staged.commit().unwrap();
+                advanced
+            });
         if matches!(&result, Ok(_) | Err(HandoffError::SourcePinChanged)) {
             self.pending = None;
         }
@@ -1580,7 +1585,7 @@ fn restored_history_checks_the_retained_checkpoint_when_the_pin_matches() {
     let directory = tempfile::tempdir().unwrap();
     let destination_path = directory.path().join("destination.sqlite");
     let snapshot_path = directory.path().join("snapshot.sqlite");
-    let retained_path = directory.path().join("retained-checkpoints.sqlite");
+    let retained_path = directory.path().join(RETAINED_CHECKPOINTS_FILE_NAME);
     let authority_signer = fixture_authority();
     let authority = authority_signer.verifying_key();
     let source_signer = SigningKey::from_bytes(&[0x41; 32]);
@@ -1693,6 +1698,128 @@ fn restored_history_checks_the_retained_checkpoint_when_the_pin_matches() {
     drop(restored);
     let restored = CheckpointHistory::open(&destination_path);
     assert_eq!(restored.recorded(&authority), Some(minimum));
+}
+
+#[test]
+fn interrupted_handoff_keeps_the_retained_checkpoint_until_retry() {
+    let directory = tempfile::tempdir().unwrap();
+    let destination_path = directory.path().join("destination.sqlite");
+    let retained_path = directory.path().join(RETAINED_CHECKPOINTS_FILE_NAME);
+    let authority_signer = fixture_authority();
+    let authority = authority_signer.verifying_key();
+    let source_signer = SigningKey::from_bytes(&[0x41; 32]);
+    let trusted_source = source_signer.verifying_key();
+    let pin = TrustedSourcePin::for_source(authority, &trusted_source);
+    let (_, current) = shared_revocation_checkpoint();
+    let previous = signed_at(&current, current.sequence - 1, &authority_signer);
+    let previous_identity = previous.verify(&authority, None).unwrap();
+    let current_identity = current.verify(&authority, None).unwrap();
+
+    let mut history = CheckpointHistory::open(&destination_path);
+    history
+        .0
+        .execute_batch("PRAGMA journal_mode = DELETE")
+        .unwrap();
+    let trusted_revision = history.provision_source_pin(&pin).unwrap();
+    assert_eq!(history.remember(&authority, &previous), Ok(true));
+    let mut retained = CheckpointHistory::open(&retained_path);
+    assert_eq!(retained.remember(&authority, &previous), Ok(true));
+    drop(history);
+    drop(retained);
+
+    let writer = run_writer(
+        "checkpoint_history::handoff::interrupt_retained_checkpoint_handoff_writer",
+        &destination_path,
+    );
+    assert_eq!(
+        writer.status.code(),
+        Some(INTERRUPTED_EXIT),
+        "{}\n{}",
+        String::from_utf8_lossy(&writer.stdout),
+        String::from_utf8_lossy(&writer.stderr)
+    );
+    let journal_exists = destination_path.with_extension("sqlite-journal").is_file();
+    let mut history = CheckpointHistory::open(&destination_path);
+    assert_eq!(
+        history.recorded(&authority),
+        Some(previous_identity),
+        "history must recover the previous checkpoint after writer exit"
+    );
+    assert!(
+        journal_exists,
+        "the interrupted checkpoint writer must leave a rollback journal"
+    );
+    let mut retained = CheckpointHistory::open(&retained_path);
+    assert_eq!(
+        retained.recorded(&authority),
+        Some(current_identity),
+        "the retained checkpoint must survive writer exit"
+    );
+
+    let received_at = Instant::now();
+    let mut receiver = HandoffReceiver::start_from_history(
+        &history,
+        authority,
+        &trusted_revision,
+        trusted_source,
+        received_at + Duration::from_secs(60),
+    )
+    .expect("the committed source pin still matches");
+    let mut origin = CheckpointHistory::open(&directory.path().join("source.sqlite"));
+    for (checkpoint, expected, recorded) in [
+        (
+            &previous,
+            Err(HandoffError::InvalidCheckpoint(
+                CheckpointError::StaleSequence,
+            )),
+            previous_identity,
+        ),
+        (&current, Ok(true), current_identity),
+    ] {
+        assert_eq!(origin.remember(&authority, checkpoint), Ok(true));
+        let offer =
+            CheckpointHandoff::issue(receiver.request().unwrap(), &origin, &source_signer).unwrap();
+        let response = offer.to_bytes_with_checkpoint(checkpoint).unwrap();
+        assert_eq!(
+            receiver.accept_response_with_retained_history(
+                &response,
+                &trusted_revision,
+                Some(&mut retained),
+                received_at,
+                &mut history
+            ),
+            expected
+        );
+        assert_eq!(history.recorded(&authority), Some(recorded));
+        assert_eq!(retained.recorded(&authority), Some(current_identity));
+    }
+    assert!(receiver.request().is_none());
+    drop(history);
+    let history = CheckpointHistory::open(&destination_path);
+    assert_eq!(history.recorded(&authority), Some(current_identity));
+}
+
+#[test]
+#[ignore = "child process for the interrupted checkpoint handoff test"]
+fn interrupt_retained_checkpoint_handoff_writer() {
+    let path = std::env::var_os(CHILD_DATABASE).expect("fixture history path");
+    let path = Path::new(&path);
+    let mut history = CheckpointHistory::open(path);
+    let mut retained =
+        CheckpointHistory::open(&path.with_file_name(RETAINED_CHECKPOINTS_FILE_NAME));
+    let authority = fixture_authority().verifying_key();
+    let pin = CheckpointHistory::read_source_pin(&history.0, authority)
+        .unwrap()
+        .expect("committed source pin");
+    let (_, current) = shared_revocation_checkpoint();
+    let checkpoint = current.verify(&authority, None).unwrap();
+    let (staged, advanced) = history
+        .stage_handoff(&pin, checkpoint, Some(&mut retained))
+        .unwrap();
+    assert!(advanced);
+    staged.cache_flush().unwrap();
+    // Exit after saving the retained checkpoint so reopening must recover history.
+    std::process::exit(INTERRUPTED_EXIT);
 }
 
 #[test]
