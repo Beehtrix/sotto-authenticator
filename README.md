@@ -47,6 +47,19 @@ not required for host tests.
 For the portable vault counter tests and reviewer path, see issue
 [#28](https://github.com/getsotto/sotto-authenticator/issues/28).
 
+### Public Node.js vector checks
+
+From the repository root, run the four public vector checks with Node.js 24.
+Node.js and the committed fixtures are the only requirements.
+
+```sh
+node --test "scripts/check-*.mjs"
+```
+
+The test runner lists each script and exits with status 0 when all four pass.
+If a check fails, it reports the failing script and exits with a nonzero status.
+CI runs the same scripts in the [Verify workflow](.github/workflows/verify.yml).
+
 ### Native and mobile builds
 
 The build scripts below require macOS with Xcode 26.6 command line tools, Rust
