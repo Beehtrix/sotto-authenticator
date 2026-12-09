@@ -75,7 +75,7 @@ assert.deepEqual(rewrappedDataKey, dataKey);
 // OpenSSL words a GCM tag mismatch differently across versions: 3.x says
 // "Unsupported state or unable to authenticate data", 4.x says "bad decrypt".
 // Both mean the payload was rejected; any other error must still fail the check.
-const authenticationFailure = /unable to authenticate|bad decrypt/i;
+const authenticationFailure = /^(?:Unsupported state or unable to authenticate data|bad decrypt)$/i;
 function isAuthenticationFailure(error) {
   return error instanceof Error && authenticationFailure.test(error.message);
 }
@@ -85,6 +85,8 @@ assert.equal(
   true,
 );
 assert.equal(isAuthenticationFailure(new TypeError('unrelated failure')), false);
+assert.equal(isAuthenticationFailure(new Error('unrelated bad decrypt failure')), false);
+assert.equal(isAuthenticationFailure({ message: 'bad decrypt' }), false);
 assert.throws(() => openPayload(rewrappedDataKey, replaced), isAuthenticationFailure);
 console.log('Payload authentication rejected the substituted wrapping record.');
 
