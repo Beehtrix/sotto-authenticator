@@ -1173,6 +1173,12 @@ the same recovery authority. It checks the expected previous
 revision before staging the change and saves the retained revision
 before committing history.
 
+The fixture reads back the staged pin before updating the retained
+store. A trigger that rewrote the staged thumbprint previously let
+the replacement proceed. The readback check leaves both stores at
+their previous revision and the same signed message can be retried
+once the trigger is removed.
+
 A child writer stages the signed replacement, flushes uncommitted
 history pages and exits. On reopening, SQLite recovers the previous
 history pin and the retained store still holds the replacement. The

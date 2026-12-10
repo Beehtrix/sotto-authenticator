@@ -259,6 +259,10 @@ impl CheckpointHistory {
             params![authority.as_bytes()],
         )?;
         let staged = Self::insert_source_pin(&tx, replacement)?;
+        // Check the stored pin before advancing the separate retained revision.
+        if Self::read_source_pin(&tx, authority)?.as_ref() != Some(&staged) {
+            return Ok(None);
+        }
 
         // Save the retained revision before committing history so an interruption blocks handoff.
         match retained.read(authority)? {
@@ -1338,6 +1342,70 @@ fn source_key_replacement_requires_authorisation_for_the_exact_revision() {
     change.commit().unwrap();
     assert!(revised.pin == replacement);
     assert!(retained.read(authority).unwrap().as_ref() == Some(&revised));
+}
+
+#[test]
+fn replacement_retries_when_the_staged_source_pin_differs() {
+    let directory = tempfile::tempdir().unwrap();
+    let history_path = directory.path().join("destination.sqlite");
+    let mut history = CheckpointHistory::open(&history_path);
+    let retained =
+        RetainedPinRevisions::open(&directory.path().join(RETAINED_PINS_FILE_NAME)).unwrap();
+    let authority_signer = fixture_authority();
+    let authority = authority_signer.verifying_key();
+    let source = SigningKey::from_bytes(&[0x41; 32]).verifying_key();
+    let replacement_source = SigningKey::from_bytes(&[0x42; 32]).verifying_key();
+    let previous = history
+        .provision_source_pin(&TrustedSourcePin::for_source(authority, &source))
+        .unwrap();
+    assert!(retained.remember(&previous).unwrap());
+    let pin = TrustedSourcePin::for_source(authority, &replacement_source);
+    let message = SourcePinReplacement {
+        pin,
+        authorisation: authority_signer.sign(&source_pin_replacement_transcript(&previous, &pin)),
+    }
+    .to_bytes();
+
+    let fault_connection = Connection::open(&history_path).unwrap();
+    fault_connection
+        .execute_batch(
+            "CREATE TRIGGER change_source_pin AFTER INSERT ON trusted_handoff_sources
+             BEGIN UPDATE trusted_handoff_sources SET thumbprint = zeroblob(32)
+             WHERE authority = NEW.authority; END;",
+        )
+        .unwrap();
+    assert!(
+        history
+            .stage_source_pin_replacement(&previous, &message, &retained)
+            .unwrap()
+            .is_none(),
+        "a staged pin mismatch must stop replacement"
+    );
+    assert!(retained.read(authority).unwrap().as_ref() == Some(&previous));
+    assert!(
+        CheckpointHistory::read_source_pin(&history.0, authority)
+            .unwrap()
+            .as_ref()
+            == Some(&previous)
+    );
+
+    fault_connection
+        .execute_batch("DROP TRIGGER change_source_pin")
+        .unwrap();
+    let (retry, stored) = history
+        .stage_source_pin_replacement(&previous, &message, &retained)
+        .unwrap()
+        .expect("the same signed replacement can be retried");
+    assert!(stored.pin == pin);
+    assert_eq!(stored.generation, previous.generation + 1);
+    retry.commit().unwrap();
+    assert!(retained.read(authority).unwrap().as_ref() == Some(&stored));
+    assert!(
+        CheckpointHistory::read_source_pin(&history.0, authority)
+            .unwrap()
+            .as_ref()
+            == Some(&stored)
+    );
 }
 
 #[test]
