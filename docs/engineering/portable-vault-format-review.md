@@ -891,6 +891,11 @@ the recorded authority still fails the thumbprint comparison.
 
 Removing the authority filter let another authority start a handoff.
 Allowing a duplicate insert to replace the pin also failed the test.
+
+Initial provisioning checks the stored pin and generation counter
+inside the insertion transaction. A mismatch rolls back both writes.
+The host test changes each stored value in turn, then verifies that
+a clean retry provisions the original pin at generation one.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
 The fixture stores one provisioned pin per authority. Pairing, pin

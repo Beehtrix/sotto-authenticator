@@ -174,15 +174,24 @@ impl RetainedPinRevisions {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+enum SourcePinProvisionError {
+    #[error(transparent)]
+    Storage(#[from] rusqlite::Error),
+    #[error("the stored source pin or generation differs from the staged revision")]
+    RevisionMismatch,
+}
+
 impl CheckpointHistory {
     fn provision_source_pin(
         &mut self,
         pin: &TrustedSourcePin,
-    ) -> rusqlite::Result<StoredSourcePin> {
+    ) -> Result<StoredSourcePin, SourcePinProvisionError> {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let stored = Self::insert_source_pin(&tx, pin)?;
+        let stored =
+            Self::insert_source_pin(&tx, pin)?.ok_or(SourcePinProvisionError::RevisionMismatch)?;
         tx.commit()?;
         Ok(stored)
     }
@@ -190,7 +199,7 @@ impl CheckpointHistory {
     fn insert_source_pin(
         tx: &Transaction<'_>,
         pin: &TrustedSourcePin,
-    ) -> rusqlite::Result<StoredSourcePin> {
+    ) -> rusqlite::Result<Option<StoredSourcePin>> {
         // Keep the generation when a pin is removed so reinstating it cannot reuse a revision.
         let generation: i64 = tx.query_row(
             "INSERT INTO trusted_handoff_source_generations (authority, generation)
@@ -200,7 +209,7 @@ impl CheckpointHistory {
             params![pin.authority.as_bytes()],
             |row| row.get(0),
         )?;
-        tx.query_row(
+        let staged = tx.query_row(
             "INSERT INTO trusted_handoff_sources (authority, generation, thumbprint)
              VALUES (?1, ?2, ?3)
              RETURNING generation,
@@ -213,7 +222,13 @@ impl CheckpointHistory {
                     pin: *pin,
                 })
             },
-        )
+        )?;
+        if Self::read_source_pin(tx, pin.authority)?.as_ref() != Some(&staged)
+            || Self::read_source_pin_generation(tx, pin.authority)? != Some(staged.generation)
+        {
+            return Ok(None);
+        }
+        Ok(Some(staged))
     }
 
     fn stage_source_pin_replacement(
@@ -271,13 +286,9 @@ impl CheckpointHistory {
             "DELETE FROM trusted_handoff_sources WHERE authority = ?1",
             params![authority.as_bytes()],
         )?;
-        let staged = Self::insert_source_pin(&tx, replacement)?;
-        // Check the pin and its counter before advancing the separate retained revision.
-        if Self::read_source_pin(&tx, authority)?.as_ref() != Some(&staged)
-            || Self::read_source_pin_generation(&tx, authority)? != Some(staged.generation)
-        {
+        let Some(staged) = Self::insert_source_pin(&tx, replacement)? else {
             return Ok(None);
-        }
+        };
 
         // Save the retained revision before committing history so an interruption blocks handoff.
         match retained.read(authority)? {
@@ -1370,6 +1381,59 @@ fn source_key_replacement_requires_authorisation_for_the_exact_revision() {
     change.commit().unwrap();
     assert!(revised.pin == replacement);
     assert!(retained.read(authority).unwrap().as_ref() == Some(&revised));
+}
+
+#[test]
+fn provisioning_retries_when_the_source_pin_write_differs() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("destination.sqlite");
+    let mut history = CheckpointHistory::open(&path);
+    let fault_connection = Connection::open(&path).unwrap();
+    let authority = fixture_authority().verifying_key();
+    let source = SigningKey::from_bytes(&[0x41; 32]).verifying_key();
+    let pin = TrustedSourcePin::for_source(authority, &source);
+
+    for trigger in [
+        "CREATE TRIGGER alter_initial_pin AFTER INSERT ON trusted_handoff_sources
+         BEGIN UPDATE trusted_handoff_sources SET thumbprint = zeroblob(32)
+         WHERE authority = NEW.authority; END;",
+        "CREATE TRIGGER alter_initial_pin AFTER INSERT ON trusted_handoff_source_generations
+         BEGIN UPDATE trusted_handoff_source_generations SET generation = NEW.generation + 1
+         WHERE authority = NEW.authority; END;",
+    ] {
+        fault_connection.execute_batch(trigger).unwrap();
+        assert!(
+            matches!(
+                history.provision_source_pin(&pin),
+                Err(SourcePinProvisionError::RevisionMismatch)
+            ),
+            "provisioning must stop when the written pin or counter differs"
+        );
+        fault_connection
+            .execute_batch("DROP TRIGGER alter_initial_pin")
+            .unwrap();
+        assert!(CheckpointHistory::read_source_pin(&history.0, authority)
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            CheckpointHistory::read_source_pin_generation(&history.0, authority).unwrap(),
+            None
+        );
+    }
+
+    let stored = history.provision_source_pin(&pin).unwrap();
+    assert!(stored.pin == pin);
+    assert_eq!(stored.generation, 1);
+    assert_eq!(
+        CheckpointHistory::read_source_pin_generation(&history.0, authority).unwrap(),
+        Some(stored.generation)
+    );
+    assert!(
+        CheckpointHistory::read_source_pin(&history.0, authority)
+            .unwrap()
+            .as_ref()
+            == Some(&stored)
+    );
 }
 
 #[test]
