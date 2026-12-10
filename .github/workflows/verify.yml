@@ -31,14 +31,8 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Run the Rust suite
         run: cargo test --workspace --locked
-      - name: Reproduce the portable vault vectors
-        run: node scripts/check-portable-vault-vector.mjs
-      - name: Verify the detached recovery signature vector
-        run: node scripts/check-recovery-sender-signature.mjs
-      - name: Verify the recovery revocation checkpoint vector
-        run: node scripts/check-recovery-revocation-checkpoint.mjs
-      - name: Verify the recovery source key replacement authorisation vector
-        run: node scripts/check-recovery-source-replacement-authorisation.mjs
+      - name: Run the public Node.js vector checks
+        run: node --test "scripts/check-*.mjs"
 
   android-unit-tests:
     name: Android JVM unit tests
