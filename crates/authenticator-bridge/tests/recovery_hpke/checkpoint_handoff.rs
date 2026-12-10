@@ -3471,6 +3471,82 @@ fn checkpoint_handoff_checks_transferred_bytes_before_seeding_history() {
         origin.recorded(&authority)
     );
 }
+#[test]
+fn checkpoint_handoff_carries_exactly_the_maximum_revoked_senders() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut origin = CheckpointHistory::open(&directory.path().join("source.sqlite"));
+    let mut destination = CheckpointHistory::open(&directory.path().join("destination.sqlite"));
+    let (_, current) = shared_revocation_checkpoint();
+    let signer = fixture_authority();
+    let authority = signer.verifying_key();
+    let source_signer = SigningKey::from_bytes(&[0x41; 32]);
+    let trusted_source = source_signer.verifying_key();
+    let trusted_pin = TrustedSourcePin::for_source(authority, &trusted_source);
+    let trusted_revision = destination.provision_source_pin(&trusted_pin).unwrap();
+
+    // The handoff only carries these bytes, so distinct synthetic values are enough.
+    let mut full = current.clone();
+    full.revoked_senders = (0..MAX_HANDOFF_REVOKED_SENDERS)
+        .map(|index| {
+            let mut sender = current.revoked_senders[0];
+            sender[1] = index;
+            sender
+        })
+        .collect();
+    full.signature = signer.sign(&full.transcript());
+    assert_eq!(
+        full.revoked_senders.len(),
+        usize::from(MAX_HANDOFF_REVOKED_SENDERS)
+    );
+    assert_eq!(origin.remember(&authority, &full), Ok(true));
+
+    let received_at = Instant::now();
+    let mut receiver = HandoffReceiver::start_from_history(
+        &destination,
+        authority,
+        &trusted_revision,
+        trusted_source,
+        received_at + Duration::from_secs(60),
+    )
+    .unwrap();
+    let handoff =
+        CheckpointHandoff::issue(receiver.request().unwrap(), &origin, &source_signer).unwrap();
+    let response = handoff.to_bytes_with_checkpoint(&full).unwrap();
+    assert_eq!(
+        response.len(),
+        HANDOFF_RESPONSE_BYTES + 1 + usize::from(MAX_HANDOFF_REVOKED_SENDERS) * 65 + 64
+    );
+    let (_, decoded) = CheckpointHandoff::from_bytes_with_checkpoint(&response).unwrap();
+    assert_eq!(decoded.revoked_senders, full.revoked_senders);
+
+    // A sender count that disagrees with the bytes that follow it must not be accepted.
+    let short = handoff.to_bytes_with_checkpoint(&current).unwrap();
+    let count_at = HANDOFF_RESPONSE_BYTES;
+    for (message, count) in [
+        (&response, 0),
+        (&response, MAX_HANDOFF_REVOKED_SENDERS - 1),
+        (&short, short[count_at] - 1),
+        (&short, short[count_at] + 1),
+    ] {
+        let mut altered = message.clone();
+        altered[count_at] = count;
+        assert_eq!(
+            receiver.accept_response(&altered, &trusted_revision, received_at, &mut destination),
+            Err(HandoffError::InvalidResponse),
+            "sender count {count} must not match the transferred bytes"
+        );
+    }
+    assert_eq!(destination.recorded(&authority), None);
+
+    assert_eq!(
+        receiver.accept_response(&response, &trusted_revision, received_at, &mut destination),
+        Ok(true)
+    );
+    assert_eq!(
+        destination.recorded(&authority),
+        origin.recorded(&authority)
+    );
+}
 
 #[test]
 fn checkpoint_handoff_checks_the_signed_checkpoint_in_the_response() {

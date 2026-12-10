@@ -1284,6 +1284,25 @@ the explicit authority comparison left the test passing, because the
 authority signature check also rejects that message.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
+### Revoked sender list at the transfer limit
+
+The handoff response carries at most 64 revoked senders. The host
+test signs a checkpoint with exactly 64 distinct synthetic sender
+values and sends it through encoding and decoding. The receiver
+accepts it and records the same checkpoint as the source. The values
+are not validated as curve points, because the handoff only carries
+their bytes. The test also changes the sender count byte to values
+that disagree with the bytes that follow, one for the full list and
+one either side of the count for a shorter list. Every one is
+rejected and nothing is recorded until the correct response arrives.
+
+Rejecting a count equal to the limit failed the test at encoding and
+at decoding. Accepting extra bytes after the signature failed the
+zero count case. Replacing a short read of the sender bytes with the
+remaining bytes left the test passing, because the signature length
+check rejects the same messages.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
 ### Recovery authority authorisation for a replacement key
 
 The host fixture verifies a recovery authority signature before
