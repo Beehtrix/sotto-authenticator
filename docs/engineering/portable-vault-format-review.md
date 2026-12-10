@@ -898,6 +898,17 @@ The host test changes each stored value in turn, then verifies that
 a clean retry provisions the original pin at generation one.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
+Provisioning also fails when another connection holds the history
+store. With a zero busy timeout, a writer holding the write lock and
+a reader holding a snapshot each make provisioning return a storage
+error. After the lock is released, history has no pin and no
+generation counter, and a retry provisions the pin at generation one.
+Ignoring the commit error made the reader case fail. The writer case
+passed under both edits I tried, because SQLite refuses to begin the
+write transaction before either edit has any effect, so it records the
+outcome without detecting a regression in those lines.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
 The fixture stores one provisioned pin per authority. Pairing, pin
 rotation, native storage and recovery without a trusted source still
 need review.

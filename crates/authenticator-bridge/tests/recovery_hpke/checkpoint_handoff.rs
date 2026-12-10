@@ -1609,6 +1609,67 @@ fn provisioning_retries_when_the_source_pin_write_differs() {
             == Some(&stored)
     );
 }
+#[test]
+fn provisioning_retries_when_a_writer_locks_the_history_store() {
+    check_provisioning_retry_after_lock(TransactionBehavior::Immediate);
+}
+
+#[test]
+fn provisioning_retries_when_a_reader_blocks_the_history_commit() {
+    check_provisioning_retry_after_lock(TransactionBehavior::Deferred);
+}
+
+fn check_provisioning_retry_after_lock(lock_behavior: TransactionBehavior) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("destination.sqlite");
+    let mut history = CheckpointHistory::open(&path);
+    history
+        .0
+        .execute_batch("PRAGMA journal_mode = DELETE")
+        .unwrap();
+    history.0.busy_timeout(Duration::ZERO).unwrap();
+    let authority = fixture_authority().verifying_key();
+    let source = SigningKey::from_bytes(&[0x41; 32]).verifying_key();
+    let pin = TrustedSourcePin::for_source(authority, &source);
+
+    // A deferred read blocks the commit, while an immediate transaction reserves the write lock.
+    let mut lock_connection = CheckpointHistory::open(&path);
+    let lock = lock_connection
+        .0
+        .transaction_with_behavior(lock_behavior)
+        .unwrap();
+    assert!(CheckpointHistory::read_source_pin(&lock, authority)
+        .unwrap()
+        .is_none());
+    assert!(matches!(
+        history.provision_source_pin(&pin),
+        Err(SourcePinProvisionError::Storage(_))
+    ));
+    lock.rollback().unwrap();
+    assert!(CheckpointHistory::read_source_pin(&history.0, authority)
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        CheckpointHistory::read_source_pin_generation(&history.0, authority).unwrap(),
+        None
+    );
+
+    let stored = history
+        .provision_source_pin(&pin)
+        .expect("provisioning can be retried once the lock is released");
+    assert!(stored.pin == pin);
+    assert_eq!(stored.generation, 1);
+    assert_eq!(
+        CheckpointHistory::read_source_pin_generation(&history.0, authority).unwrap(),
+        Some(stored.generation)
+    );
+    assert!(
+        CheckpointHistory::read_source_pin(&history.0, authority)
+            .unwrap()
+            .as_ref()
+            == Some(&stored)
+    );
+}
 
 #[test]
 fn replacement_retries_when_the_staged_source_pin_differs() {
