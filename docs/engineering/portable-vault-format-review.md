@@ -1281,6 +1281,26 @@ unreadable store case fail. Treating a failed retained write as
 success made the writer lock case fail.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
+### Single byte changes in a handoff response
+
+The host test encodes a full handoff response and changes each byte
+in turn, flipping its lowest bit. Every change is rejected and nothing
+is recorded. A change in the sequence, digest or source signature fails
+the source proof. A change in the sender count is an invalid response.
+A change in a sender value or in the checkpoint signature fails the
+checkpoint signature. The unaltered response is then accepted by the
+same pending request, so the rejected attempts did not consume it.
+The encoder also refuses a checkpoint whose sequence differs from the
+one the source signed for.
+
+Skipping the source proof check changed the error for the header bytes
+and failed the test. Skipping only the checkpoint signature check
+turned the changed sender values into a checkpoint mismatch and
+accepted the changed checkpoint signature bytes, which failed the
+test. Removing the encoder sequence comparison failed the encoder
+assertion.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
 ### Checkpoint sequences above the signed integer limit
 
 SQLite integers are signed, while checkpoint sequences are unsigned

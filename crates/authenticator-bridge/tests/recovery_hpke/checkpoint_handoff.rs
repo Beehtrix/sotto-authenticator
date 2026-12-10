@@ -3744,6 +3744,68 @@ fn handoff_orders_checkpoint_sequences_above_the_signed_integer_limit() {
         Some(expected)
     );
 }
+#[test]
+fn handoff_rejects_every_single_byte_change_in_the_response() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut origin = CheckpointHistory::open(&directory.path().join("source.sqlite"));
+    let mut destination = CheckpointHistory::open(&directory.path().join("destination.sqlite"));
+    let (_, current) = shared_revocation_checkpoint();
+    let authority = fixture_authority().verifying_key();
+    let source_signer = SigningKey::from_bytes(&[0x41; 32]);
+    let trusted_source = source_signer.verifying_key();
+    let trusted_pin = TrustedSourcePin::for_source(authority, &trusted_source);
+    let trusted_revision = destination.provision_source_pin(&trusted_pin).unwrap();
+    assert_eq!(origin.remember(&authority, &current), Ok(true));
+
+    let received_at = Instant::now();
+    let mut receiver = HandoffReceiver::start_from_history(
+        &destination,
+        authority,
+        &trusted_revision,
+        trusted_source,
+        received_at + Duration::from_secs(60),
+    )
+    .unwrap();
+    let handoff =
+        CheckpointHandoff::issue(receiver.request().unwrap(), &origin, &source_signer).unwrap();
+    let response = handoff.to_bytes_with_checkpoint(&current).unwrap();
+    let count_at = HANDOFF_RESPONSE_BYTES;
+    let senders_end = count_at + 1 + current.revoked_senders.len() * 65;
+    assert_eq!(response.len(), senders_end + 64);
+
+    // The encoder refuses a checkpoint that is not the one the source signed for.
+    let mut other_sequence = current.clone();
+    other_sequence.sequence += 1;
+    assert!(handoff.to_bytes_with_checkpoint(&other_sequence).is_none());
+
+    for index in 0..response.len() {
+        let mut altered = response.clone();
+        altered[index] ^= 1;
+        let expected = if index < count_at {
+            HandoffError::InvalidSourceProof
+        } else if index == count_at {
+            HandoffError::InvalidResponse
+        } else {
+            HandoffError::InvalidCheckpoint(CheckpointError::InvalidSignature)
+        };
+        assert_eq!(
+            receiver.accept_response(&altered, &trusted_revision, received_at, &mut destination),
+            Err(expected),
+            "byte {index}"
+        );
+    }
+    assert_eq!(destination.recorded(&authority), None);
+    assert!(receiver.request().is_some());
+
+    assert_eq!(
+        receiver.accept_response(&response, &trusted_revision, received_at, &mut destination),
+        Ok(true)
+    );
+    assert_eq!(
+        destination.recorded(&authority),
+        origin.recorded(&authority)
+    );
+}
 
 #[test]
 fn checkpoint_handoff_checks_the_signed_checkpoint_in_the_response() {
