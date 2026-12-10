@@ -1281,6 +1281,23 @@ unreadable store case fail. Treating a failed retained write as
 success made the writer lock case fail.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
+### Checkpoint sequences above the signed integer limit
+
+SQLite integers are signed, while checkpoint sequences are unsigned
+and stored as eight-byte values. The host test hands off checkpoints
+at sequences 2^63 - 1, 2^63 and the largest unsigned value, each from
+its own source history, into a destination history and a retained
+store. Each handoff advances both stores. Repeating the last
+checkpoint reports no change, an older checkpoint is rejected as
+stale, and a different checkpoint at the same sequence is rejected as
+conflicting. Both stores reopen at the largest sequence.
+
+Comparing the sequences as signed integers made the history comparison
+report no change at 2^63, and made the retained comparison reject it
+as stale. The earlier history test checks storage of these sequences
+without a handoff.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
 ### Malformed source key replacement messages
 
 The host test feeds the replacement staging step seven bad messages.

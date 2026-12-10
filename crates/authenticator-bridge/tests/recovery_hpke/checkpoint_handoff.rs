@@ -3655,6 +3655,95 @@ fn checkpoint_handoff_carries_exactly_the_maximum_revoked_senders() {
         origin.recorded(&authority)
     );
 }
+#[test]
+fn handoff_orders_checkpoint_sequences_above_the_signed_integer_limit() {
+    let directory = tempfile::tempdir().unwrap();
+    let destination_path = directory.path().join("destination.sqlite");
+    let retained_path = directory.path().join(RETAINED_CHECKPOINTS_FILE_NAME);
+    let mut destination = CheckpointHistory::open(&destination_path);
+    let mut retained = CheckpointHistory::open(&retained_path);
+    let (_, current) = shared_revocation_checkpoint();
+    let signer = fixture_authority();
+    let authority = signer.verifying_key();
+    let source_signer = SigningKey::from_bytes(&[0x41; 32]);
+    let trusted_source = source_signer.verifying_key();
+    let trusted_pin = TrustedSourcePin::for_source(authority, &trusted_source);
+    let trusted_revision = destination.provision_source_pin(&trusted_pin).unwrap();
+
+    // Each checkpoint comes from its own source history, so the source never rejects it first.
+    let mut handoff = |checkpoint: &SignedRevocationCheckpoint, name: &str| {
+        let mut origin = CheckpointHistory::open(&directory.path().join(name));
+        assert_eq!(origin.remember(&authority, checkpoint), Ok(true));
+        let received_at = Instant::now();
+        let mut receiver = HandoffReceiver::start_from_history(
+            &destination,
+            authority,
+            &trusted_revision,
+            trusted_source,
+            received_at + Duration::from_secs(60),
+        )
+        .unwrap();
+        let offer =
+            CheckpointHandoff::issue(receiver.request().unwrap(), &origin, &source_signer).unwrap();
+        let response = offer.to_bytes_with_checkpoint(checkpoint).unwrap();
+        receiver.accept_response_with_retained_history(
+            &response,
+            &trusted_revision,
+            Some(&mut retained),
+            received_at,
+            &mut destination,
+        )
+    };
+
+    let limit = i64::MAX as u64;
+    let below = signed_at(&current, limit, &signer);
+    let above = signed_at(&current, limit + 1, &signer);
+    let highest = signed_at(&current, u64::MAX, &signer);
+    let mut expected = None;
+    for (checkpoint, name) in [
+        (&below, "below.sqlite"),
+        (&above, "above.sqlite"),
+        (&highest, "highest.sqlite"),
+    ] {
+        assert_eq!(
+            handoff(checkpoint, name),
+            Ok(true),
+            "sequence {}",
+            checkpoint.sequence
+        );
+        expected = Some(checkpoint.verify(&authority, None).unwrap());
+    }
+    let expected = expected.unwrap();
+
+    let mut conflicting = highest.clone();
+    conflicting.revoked_senders.pop();
+    conflicting.signature = signer.sign(&conflicting.transcript());
+    assert_eq!(handoff(&highest, "repeat.sqlite"), Ok(false));
+    assert_eq!(
+        handoff(&above, "stale.sqlite"),
+        Err(HandoffError::InvalidCheckpoint(
+            CheckpointError::StaleSequence
+        ))
+    );
+    assert_eq!(
+        handoff(&conflicting, "conflicting.sqlite"),
+        Err(HandoffError::InvalidCheckpoint(
+            CheckpointError::ConflictingCheckpoint
+        ))
+    );
+    assert_eq!(destination.recorded(&authority), Some(expected));
+    assert_eq!(retained.recorded(&authority), Some(expected));
+    drop(destination);
+    drop(retained);
+    assert_eq!(
+        CheckpointHistory::open(&destination_path).recorded(&authority),
+        Some(expected)
+    );
+    assert_eq!(
+        CheckpointHistory::open(&retained_path).recorded(&authority),
+        Some(expected)
+    );
+}
 
 #[test]
 fn checkpoint_handoff_checks_the_signed_checkpoint_in_the_response() {
