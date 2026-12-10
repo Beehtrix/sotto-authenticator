@@ -1094,7 +1094,7 @@ Switching the fixture to rollback journalling made the reader
 block the retained commit and failed the test.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
-### Checkpoint writes rejected by SQLite
+### Checkpoint write failures
 
 The host tests use a SQLite trigger to reject the checkpoint update
 after both write transactions start. Rejection in either store
@@ -1104,6 +1104,11 @@ was already staged before the retained write failed.
 
 Removing the trigger lets the same signed reply complete the pending
 handoff. Both stores reopen at the newer checkpoint.
+
+A second trigger skips the update and SQLite reports zero changed
+rows. The fixture previously reported success for either store.
+Requiring exactly one changed row returns a write error, so both
+stores keep their previous checkpoint and the reply can be retried.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
 ### Checkpoint reads fail during handoff

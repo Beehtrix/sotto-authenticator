@@ -2397,6 +2397,16 @@ fn handoff_can_retry_when_sqlite_rejects_the_retained_checkpoint_write() {
 }
 
 #[test]
+fn handoff_can_retry_when_sqlite_skips_the_history_update() {
+    check_handoff_retry_after_checkpoint_error(CheckpointStatementFault::HistorySkippedWrite);
+}
+
+#[test]
+fn handoff_can_retry_when_sqlite_skips_the_retained_checkpoint_update() {
+    check_handoff_retry_after_checkpoint_error(CheckpointStatementFault::RetainedSkippedWrite);
+}
+
+#[test]
 fn handoff_can_retry_when_the_history_checkpoint_read_fails() {
     check_handoff_retry_after_checkpoint_error(CheckpointStatementFault::HistoryRead);
 }
@@ -2409,6 +2419,8 @@ fn handoff_can_retry_when_the_retained_checkpoint_read_fails() {
 enum CheckpointStatementFault {
     HistoryWrite,
     RetainedWrite,
+    HistorySkippedWrite,
+    RetainedSkippedWrite,
     HistoryRead,
     RetainedRead,
 }
@@ -2438,6 +2450,11 @@ fn check_handoff_retry_after_checkpoint_error(fault: CheckpointStatementFault) {
          BEGIN SELECT RAISE(ABORT, 'fixture rejected checkpoint update'); END;",
         "DROP TRIGGER reject_checkpoint_update",
     );
+    let skip_write = (
+        "CREATE TRIGGER skip_checkpoint_update BEFORE UPDATE ON revocation_history
+         BEGIN SELECT RAISE(IGNORE); END;",
+        "DROP TRIGGER skip_checkpoint_update",
+    );
     let reject_read = (
         "ALTER TABLE revocation_history RENAME TO saved_revocation_history",
         "ALTER TABLE saved_revocation_history RENAME TO revocation_history",
@@ -2451,6 +2468,16 @@ fn check_handoff_retry_after_checkpoint_error(fault: CheckpointStatementFault) {
         CheckpointStatementFault::HistoryWrite => (
             &history_path,
             reject_write,
+            HandoffError::HistoryWriteUnavailable,
+        ),
+        CheckpointStatementFault::RetainedSkippedWrite => (
+            &retained_path,
+            skip_write,
+            HandoffError::RetainedCheckpointWriteUnavailable,
+        ),
+        CheckpointStatementFault::HistorySkippedWrite => (
+            &history_path,
+            skip_write,
             HandoffError::HistoryWriteUnavailable,
         ),
         CheckpointStatementFault::RetainedRead => (

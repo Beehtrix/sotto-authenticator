@@ -100,12 +100,17 @@ impl CheckpointHistory {
                 return Ok(false);
             }
         }
-        tx.execute(
+        let changed_rows = tx.execute(
             "INSERT INTO revocation_history (authority, sequence, digest) VALUES (?1, ?2, ?3)
              ON CONFLICT(authority) DO UPDATE SET sequence = excluded.sequence, digest = excluded.digest",
             params![authority.as_bytes(), verified.sequence.to_be_bytes(), verified.digest],
         )
         .map_err(CheckpointStageError::Write)?;
+        if changed_rows != 1 {
+            return Err(CheckpointStageError::Write(
+                rusqlite::Error::StatementChangedRows(changed_rows),
+            ));
+        }
         Ok(true)
     }
 
