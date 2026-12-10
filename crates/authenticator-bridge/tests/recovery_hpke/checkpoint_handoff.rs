@@ -336,7 +336,9 @@ impl CheckpointHistory {
                 HandoffError::InvalidCheckpoint(error)
             }
             CheckpointStageError::Read(_) => read_failed,
-            CheckpointStageError::Write(_) => write_unavailable,
+            CheckpointStageError::Write(_) | CheckpointStageError::WriteMismatch => {
+                write_unavailable
+            }
         };
         let advanced =
             Self::stage_verified_checkpoint(&tx, authority, checkpoint).map_err(|error| {
@@ -2407,6 +2409,16 @@ fn handoff_can_retry_when_sqlite_skips_the_retained_checkpoint_update() {
 }
 
 #[test]
+fn handoff_can_retry_when_the_history_checkpoint_written_differs() {
+    check_handoff_retry_after_checkpoint_error(CheckpointStatementFault::HistoryWriteMismatch);
+}
+
+#[test]
+fn handoff_can_retry_when_the_retained_checkpoint_written_differs() {
+    check_handoff_retry_after_checkpoint_error(CheckpointStatementFault::RetainedWriteMismatch);
+}
+
+#[test]
 fn handoff_can_retry_when_the_history_checkpoint_read_fails() {
     check_handoff_retry_after_checkpoint_error(CheckpointStatementFault::HistoryRead);
 }
@@ -2421,6 +2433,8 @@ enum CheckpointStatementFault {
     RetainedWrite,
     HistorySkippedWrite,
     RetainedSkippedWrite,
+    HistoryWriteMismatch,
+    RetainedWriteMismatch,
     HistoryRead,
     RetainedRead,
 }
@@ -2459,6 +2473,13 @@ fn check_handoff_retry_after_checkpoint_error(fault: CheckpointStatementFault) {
         "ALTER TABLE revocation_history RENAME TO saved_revocation_history",
         "ALTER TABLE saved_revocation_history RENAME TO revocation_history",
     );
+    let change_digest = (
+        "CREATE TRIGGER change_checkpoint_digest AFTER UPDATE ON revocation_history
+         WHEN NEW.digest != zeroblob(32)
+         BEGIN UPDATE revocation_history SET digest = zeroblob(32)
+         WHERE authority = NEW.authority; END;",
+        "DROP TRIGGER change_checkpoint_digest",
+    );
     let (path, (inject_fault, clear_fault), expected_error) = match fault {
         CheckpointStatementFault::RetainedWrite => (
             &retained_path,
@@ -2478,6 +2499,16 @@ fn check_handoff_retry_after_checkpoint_error(fault: CheckpointStatementFault) {
         CheckpointStatementFault::HistorySkippedWrite => (
             &history_path,
             skip_write,
+            HandoffError::HistoryWriteUnavailable,
+        ),
+        CheckpointStatementFault::RetainedWriteMismatch => (
+            &retained_path,
+            change_digest,
+            HandoffError::RetainedCheckpointWriteUnavailable,
+        ),
+        CheckpointStatementFault::HistoryWriteMismatch => (
+            &history_path,
+            change_digest,
             HandoffError::HistoryWriteUnavailable,
         ),
         CheckpointStatementFault::RetainedRead => (

@@ -1109,6 +1109,13 @@ A second trigger skips the update and SQLite reports zero changed
 rows. The fixture previously reported success for either store.
 Requiring exactly one changed row returns a write error, so both
 stores keep their previous checkpoint and the reply can be retried.
+
+The fixture also reads back the sequence and digest before committing
+each write. A test trigger changes the stored digest after SQLite
+updates the row. Both tests reproduced false success before the
+readback check. With the check in place, either mismatch rolls back
+the handoff and the same signed reply succeeds after the trigger is
+removed.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
 ### Checkpoint reads fail during handoff

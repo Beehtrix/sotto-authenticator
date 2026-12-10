@@ -25,6 +25,7 @@ enum CheckpointStageError {
     InvalidCheckpoint(CheckpointError),
     Read(rusqlite::Error),
     Write(rusqlite::Error),
+    WriteMismatch,
 }
 
 impl CheckpointHistory {
@@ -83,6 +84,9 @@ impl CheckpointHistory {
             CheckpointStageError::Write(error) => {
                 panic!("fixture checkpoint write failed: {error}")
             }
+            CheckpointStageError::WriteMismatch => {
+                panic!("fixture checkpoint write did not preserve the verified identity")
+            }
         })
     }
 
@@ -110,6 +114,10 @@ impl CheckpointHistory {
             return Err(CheckpointStageError::Write(
                 rusqlite::Error::StatementChangedRows(changed_rows),
             ));
+        }
+        let written = Self::try_read(tx, authority).map_err(CheckpointStageError::Read)?;
+        if written != Some(verified) {
+            return Err(CheckpointStageError::WriteMismatch);
         }
         Ok(true)
     }
