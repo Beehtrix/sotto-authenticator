@@ -1472,6 +1472,90 @@ fn replacement_preserves_the_last_source_pin_when_generations_are_exhausted() {
     .expect("the last source pin can still start a handoff");
     assert!(receiver.request().is_some());
 }
+#[test]
+fn retained_source_pin_from_another_history_blocks_replacement_and_handoff() {
+    let directory = tempfile::tempdir().unwrap();
+    let retained =
+        RetainedPinRevisions::open(&directory.path().join(RETAINED_PINS_FILE_NAME)).unwrap();
+    let authority_signer = fixture_authority();
+    let authority = authority_signer.verifying_key();
+    let source = SigningKey::from_bytes(&[0x41; 32]).verifying_key();
+    let replacement_source = SigningKey::from_bytes(&[0x42; 32]).verifying_key();
+    let pin = TrustedSourcePin::for_source(authority, &source);
+    let mut original = CheckpointHistory::open(&directory.path().join("original.sqlite"));
+    let original_revision = original.provision_source_pin(&pin).unwrap();
+    assert!(retained.remember(&original_revision).unwrap());
+
+    // A different history database holds the same pin at a newer generation.
+    let other_path = directory.path().join("other.sqlite");
+    let mut other = CheckpointHistory::open(&other_path);
+    other.provision_source_pin(&pin).unwrap();
+    let setup = other.0.transaction().unwrap();
+    let newer_generation = original_revision.generation + 4;
+    setup
+        .execute(
+            "UPDATE trusted_handoff_sources SET generation = ?1 WHERE authority = ?2",
+            params![newer_generation, authority.as_bytes()],
+        )
+        .unwrap();
+    setup
+        .execute(
+            "UPDATE trusted_handoff_source_generations SET generation = ?1 WHERE authority = ?2",
+            params![newer_generation, authority.as_bytes()],
+        )
+        .unwrap();
+    setup.commit().unwrap();
+    let other_revision = CheckpointHistory::read_source_pin(&other.0, authority)
+        .unwrap()
+        .unwrap();
+    assert_ne!(
+        other_revision.database_identity,
+        original_revision.database_identity
+    );
+    assert!(other_revision.generation > original_revision.generation);
+    assert!(other_revision.pin == original_revision.pin);
+
+    assert!(!retained.remember(&other_revision).unwrap());
+    assert!(retained.read(authority).unwrap().as_ref() == Some(&original_revision));
+
+    let replacement_pin = TrustedSourcePin::for_source(authority, &replacement_source);
+    let message = SourcePinReplacement {
+        pin: replacement_pin,
+        authorisation: authority_signer.sign(&source_pin_replacement_transcript(
+            &other_revision,
+            &replacement_pin,
+        )),
+    }
+    .to_bytes();
+    assert!(other
+        .stage_source_pin_replacement(&other_revision, &message, &retained)
+        .unwrap()
+        .is_none());
+    assert!(retained.read(authority).unwrap().as_ref() == Some(&original_revision));
+    drop(other);
+
+    let other = CheckpointHistory::open(&other_path);
+    assert_eq!(
+        CheckpointHistory::read_source_pin_generation(&other.0, authority).unwrap(),
+        Some(newer_generation)
+    );
+    assert!(
+        CheckpointHistory::read_source_pin(&other.0, authority)
+            .unwrap()
+            .as_ref()
+            == Some(&other_revision)
+    );
+    assert!(matches!(
+        HandoffReceiver::start_from_history(
+            &other,
+            authority,
+            &original_revision,
+            source,
+            Instant::now() + Duration::from_secs(60),
+        ),
+        Err(HandoffStartError::SourcePinRevisionMismatch)
+    ));
+}
 
 #[test]
 fn provisioning_retries_when_the_source_pin_write_differs() {

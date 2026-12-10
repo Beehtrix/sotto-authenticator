@@ -1232,6 +1232,28 @@ Increasing the counter by two instead of one skipped the final
 generation and failed the test.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
+### Retained source pin from another history database
+
+The host test keeps a retained pin revision from one history database
+and presents a second history database that holds the same pin at a
+newer generation. The retained store refuses to record the newer
+revision and keeps the original. A signed replacement staged against
+the second database returns no staged change, and that database
+reopens with its original pin and generation counter. A handoff
+started from the retained revision fails the revision check against
+the second database.
+
+The retained store rejects the foreign revision with two overlapping
+checks, the database identity condition on the update and the
+read-back after it. Removing either one alone left the test passing.
+Removing both failed the record assertion. The staging path also has
+two checks, the comparison with the previous revision and the result
+of recording. Loosening the comparison alone left the test passing,
+and loosening it while ignoring the recording result failed the
+staging assertion. Removing the revision check at handoff start failed
+the final assertion.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
 ### Recovery authority authorisation for a replacement key
 
 The host fixture verifies a recovery authority signature before
