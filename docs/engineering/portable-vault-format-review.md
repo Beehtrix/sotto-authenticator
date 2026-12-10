@@ -1179,6 +1179,12 @@ the replacement proceed. The readback check leaves both stores at
 their previous revision and the same signed message can be retried
 once the trigger is removed.
 
+The retained store also reads back its revision before committing.
+When a trigger rewrites the retained thumbprint, the retained
+transaction rolls back and the history transaction stays uncommitted.
+The host test confirms that both stores keep the previous revision and
+the same signed replacement succeeds after the trigger is removed.
+
 A child writer stages the signed replacement, flushes uncommitted
 history pages and exits. On reopening, SQLite recovers the previous
 history pin and the retained store still holds the replacement. The

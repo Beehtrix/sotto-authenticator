@@ -131,7 +131,8 @@ impl RetainedPinRevisions {
     }
 
     fn remember(&self, revision: &StoredSourcePin) -> rusqlite::Result<bool> {
-        let changed = self.0.execute(
+        let tx = self.0.unchecked_transaction()?;
+        let changed = tx.execute(
             "INSERT INTO retained_handoff_pins (authority, database_identity, generation, thumbprint)
              VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(authority) DO UPDATE SET
@@ -146,11 +147,23 @@ impl RetainedPinRevisions {
                 revision.pin.thumbprint
             ],
         )?;
-        Ok(changed == 1)
+        if changed != 1 || Self::read_from(&tx, revision.pin.authority)?.as_ref() != Some(revision)
+        {
+            return Ok(false);
+        }
+        tx.commit()?;
+        Ok(true)
     }
 
     fn read(&self, authority: VerifyingKey) -> rusqlite::Result<Option<StoredSourcePin>> {
-        self.0
+        Self::read_from(&self.0, authority)
+    }
+
+    fn read_from(
+        connection: &Connection,
+        authority: VerifyingKey,
+    ) -> rusqlite::Result<Option<StoredSourcePin>> {
+        connection
             .query_row(
                 "SELECT database_identity, generation, thumbprint
                  FROM retained_handoff_pins WHERE authority = ?1",
@@ -1346,11 +1359,25 @@ fn source_key_replacement_requires_authorisation_for_the_exact_revision() {
 
 #[test]
 fn replacement_retries_when_the_staged_source_pin_differs() {
+    check_replacement_retry_after_pin_write_mismatch(SourcePinStore::History);
+}
+
+#[test]
+fn replacement_retries_when_the_retained_source_pin_differs() {
+    check_replacement_retry_after_pin_write_mismatch(SourcePinStore::Retained);
+}
+
+enum SourcePinStore {
+    History,
+    Retained,
+}
+
+fn check_replacement_retry_after_pin_write_mismatch(store: SourcePinStore) {
     let directory = tempfile::tempdir().unwrap();
     let history_path = directory.path().join("destination.sqlite");
+    let retained_path = directory.path().join(RETAINED_PINS_FILE_NAME);
     let mut history = CheckpointHistory::open(&history_path);
-    let retained =
-        RetainedPinRevisions::open(&directory.path().join(RETAINED_PINS_FILE_NAME)).unwrap();
+    let retained = RetainedPinRevisions::open(&retained_path).unwrap();
     let authority_signer = fixture_authority();
     let authority = authority_signer.verifying_key();
     let source = SigningKey::from_bytes(&[0x41; 32]).verifying_key();
@@ -1366,20 +1393,29 @@ fn replacement_retries_when_the_staged_source_pin_differs() {
     }
     .to_bytes();
 
-    let fault_connection = Connection::open(&history_path).unwrap();
-    fault_connection
-        .execute_batch(
+    let (path, trigger) = match store {
+        SourcePinStore::History => (
+            &history_path,
             "CREATE TRIGGER change_source_pin AFTER INSERT ON trusted_handoff_sources
              BEGIN UPDATE trusted_handoff_sources SET thumbprint = zeroblob(32)
              WHERE authority = NEW.authority; END;",
-        )
-        .unwrap();
+        ),
+        SourcePinStore::Retained => (
+            &retained_path,
+            "CREATE TRIGGER change_source_pin AFTER UPDATE ON retained_handoff_pins
+             WHEN NEW.thumbprint != zeroblob(32)
+             BEGIN UPDATE retained_handoff_pins SET thumbprint = zeroblob(32)
+             WHERE authority = NEW.authority; END;",
+        ),
+    };
+    let fault_connection = Connection::open(path).unwrap();
+    fault_connection.execute_batch(trigger).unwrap();
     assert!(
         history
             .stage_source_pin_replacement(&previous, &message, &retained)
             .unwrap()
             .is_none(),
-        "a staged pin mismatch must stop replacement"
+        "a stored pin mismatch must stop replacement"
     );
     assert!(retained.read(authority).unwrap().as_ref() == Some(&previous));
     assert!(
