@@ -1670,6 +1670,95 @@ fn check_provisioning_retry_after_lock(lock_behavior: TransactionBehavior) {
             == Some(&stored)
     );
 }
+#[test]
+fn malformed_source_pin_replacement_messages_change_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut history = CheckpointHistory::open(&directory.path().join("destination.sqlite"));
+    let retained =
+        RetainedPinRevisions::open(&directory.path().join(RETAINED_PINS_FILE_NAME)).unwrap();
+    let authority_signer = fixture_authority();
+    let authority = authority_signer.verifying_key();
+    let other_authority_signer = SigningKey::from_bytes(&[0x51; 32]);
+    let source = SigningKey::from_bytes(&[0x41; 32]).verifying_key();
+    let replacement_source = SigningKey::from_bytes(&[0x42; 32]).verifying_key();
+    let original = TrustedSourcePin::for_source(authority, &source);
+    let replacement = TrustedSourcePin::for_source(authority, &replacement_source);
+    let previous = history.provision_source_pin(&original).unwrap();
+    assert!(retained.remember(&previous).unwrap());
+    let sign_for = |signer: &SigningKey, pin: TrustedSourcePin| {
+        SourcePinReplacement {
+            pin,
+            authorisation: signer.sign(&source_pin_replacement_transcript(&previous, &pin)),
+        }
+        .to_bytes()
+    };
+    let valid = sign_for(&authority_signer, replacement);
+
+    let invalid_authority = (0..=u8::MAX)
+        .map(|byte| [byte; 32])
+        .find(|bytes| VerifyingKey::from_bytes(bytes).is_err())
+        .expect("a 32-byte value that is not an Ed25519 public key");
+    let mut invalid_authority_message = valid;
+    invalid_authority_message[..32].copy_from_slice(&invalid_authority);
+    let mut extended = valid.to_vec();
+    extended.push(0);
+    let mut altered_signature = valid;
+    *altered_signature.last_mut().unwrap() ^= 1;
+    // A message that keeps the stored pin has no key change for the authority to approve.
+    let mut unsigned_reinstatement = sign_for(&authority_signer, original);
+    unsigned_reinstatement[64..].fill(0);
+    let other_authority_pin =
+        TrustedSourcePin::for_source(other_authority_signer.verifying_key(), &replacement_source);
+
+    let messages: [(&str, Vec<u8>); 7] = [
+        ("empty message", Vec::new()),
+        ("truncated message", valid[..valid.len() - 1].to_vec()),
+        ("extended message", extended),
+        ("invalid authority key", invalid_authority_message.to_vec()),
+        ("altered signature", altered_signature.to_vec()),
+        (
+            "reinstatement without authorisation",
+            unsigned_reinstatement.to_vec(),
+        ),
+        (
+            "pin for another authority",
+            sign_for(&other_authority_signer, other_authority_pin).to_vec(),
+        ),
+    ];
+    for (reason, message) in &messages {
+        assert!(
+            history
+                .stage_source_pin_replacement(&previous, message, &retained)
+                .unwrap()
+                .is_none(),
+            "{reason} must not stage a source pin change"
+        );
+        assert_eq!(
+            CheckpointHistory::read_source_pin_generation(&history.0, authority).unwrap(),
+            Some(previous.generation),
+            "{reason}"
+        );
+        assert!(
+            CheckpointHistory::read_source_pin(&history.0, authority)
+                .unwrap()
+                .as_ref()
+                == Some(&previous),
+            "{reason}"
+        );
+        assert!(
+            retained.read(authority).unwrap().as_ref() == Some(&previous),
+            "{reason}"
+        );
+    }
+
+    let (staged, revised) = history
+        .stage_source_pin_replacement(&previous, &valid, &retained)
+        .unwrap()
+        .expect("the unaltered message is still accepted");
+    staged.commit().unwrap();
+    assert!(revised.pin == replacement);
+    assert_eq!(revised.generation, previous.generation + 1);
+}
 
 #[test]
 fn replacement_retries_when_the_staged_source_pin_differs() {

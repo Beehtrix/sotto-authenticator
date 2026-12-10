@@ -1265,6 +1265,25 @@ staging assertion. Removing the revision check at handoff start failed
 the final assertion.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
+### Malformed source key replacement messages
+
+The host test feeds the replacement staging step seven bad messages.
+They are an empty message, a message one byte short, a message one
+byte long, an authority that is not an Ed25519 public key, an altered
+signature, a message that keeps the stored pin with an all-zero
+signature, and a pin for a different authority. Each returns no staged
+change. History, the generation counter and the retained revision stay
+at the previous generation. The unaltered message is then accepted at
+the next generation.
+
+Dropping the check that a message must differ from the stored pin let
+the unsigned reinstatement stage a new generation. Accepting trailing
+bytes after the signature let the extended message through. Replacing
+an invalid authority key with a valid one failed the test. Removing
+the explicit authority comparison left the test passing, because the
+authority signature check also rejects that message.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
 ### Recovery authority authorisation for a replacement key
 
 The host fixture verifies a recovery authority signature before
