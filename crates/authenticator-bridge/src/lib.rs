@@ -156,10 +156,20 @@ pub fn platform_message() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        generate_totp_code, platform_message, TotpAlgorithm, TotpError, TotpParameters,
-        MAX_SECRET_BYTES,
-    };
+    use super::platform_message;
+
+    #[test]
+    fn returns_the_native_bridge_proof_message() {
+        assert_eq!(
+            platform_message(),
+            "Hello from the shared Rust authenticator core"
+        );
+    }
+}
+
+#[cfg(test)]
+mod totp_tests {
+    use super::{generate_totp_code, TotpAlgorithm, TotpError, TotpParameters, MAX_SECRET_BYTES};
     use data_encoding::{BASE32, BASE32_NOPAD};
 
     fn parameters(algorithm: TotpAlgorithm, digits: u8) -> TotpParameters {
@@ -172,14 +182,6 @@ mod tests {
 
     fn base32(bytes: &[u8]) -> Vec<u8> {
         BASE32_NOPAD.encode(bytes).into_bytes()
-    }
-
-    #[test]
-    fn returns_the_native_bridge_proof_message() {
-        assert_eq!(
-            platform_message(),
-            "Hello from the shared Rust authenticator core"
-        );
     }
 
     #[test]

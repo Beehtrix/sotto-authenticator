@@ -4,6 +4,12 @@ The shared Rust library generates RFC 6238 codes. Native callers provide
 the ASCII Base32 seed as bytes, along with the Unix timestamp and TOTP
 parameters. The core uses the supplied time and parameters.
 
+Run the TOTP unit tests from the repository root:
+
+```sh
+cargo test --locked -p authenticator-bridge --lib totp
+```
+
 ## Supported inputs
 
 - HMAC-SHA1, HMAC-SHA256, and HMAC-SHA512.
