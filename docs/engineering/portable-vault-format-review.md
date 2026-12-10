@@ -1220,6 +1220,18 @@ the old key cannot start a fresh handoff. The replacement key can
 complete a handoff.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
+### Source pin generation limit
+
+The host test starts one generation below SQLite's signed integer
+limit and commits a signed replacement at that limit. The next
+replacement fails. Both stores reopen with the last pin revision,
+the generation counter remains at the limit, and the trusted source
+can still start a handoff.
+
+Increasing the counter by two instead of one skipped the final
+generation and failed the test.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
 ### Recovery authority authorisation for a replacement key
 
 The host fixture verifies a recovery authority signature before

@@ -1384,6 +1384,96 @@ fn source_key_replacement_requires_authorisation_for_the_exact_revision() {
 }
 
 #[test]
+fn replacement_preserves_the_last_source_pin_when_generations_are_exhausted() {
+    let directory = tempfile::tempdir().unwrap();
+    let history_path = directory.path().join("destination.sqlite");
+    let retained_path = directory.path().join(RETAINED_PINS_FILE_NAME);
+    let mut history = CheckpointHistory::open(&history_path);
+    let retained = RetainedPinRevisions::open(&retained_path).unwrap();
+    let authority_signer = fixture_authority();
+    let authority = authority_signer.verifying_key();
+    let source = SigningKey::from_bytes(&[0x41; 32]).verifying_key();
+    let replacement_signer = SigningKey::from_bytes(&[0x42; 32]);
+    let replacement_source = replacement_signer.verifying_key();
+    let original_pin = TrustedSourcePin::for_source(authority, &source);
+    let replacement_pin = TrustedSourcePin::for_source(authority, &replacement_source);
+    history.provision_source_pin(&original_pin).unwrap();
+
+    // Seed the last two revisions without iterating through the integer range.
+    let setup = history.0.transaction().unwrap();
+    let before_limit = i64::MAX - 1;
+    setup
+        .execute(
+            "UPDATE trusted_handoff_sources SET generation = ?1 WHERE authority = ?2",
+            params![before_limit, authority.as_bytes()],
+        )
+        .unwrap();
+    setup
+        .execute(
+            "UPDATE trusted_handoff_source_generations SET generation = ?1 WHERE authority = ?2",
+            params![before_limit, authority.as_bytes()],
+        )
+        .unwrap();
+    setup.commit().unwrap();
+    let previous = CheckpointHistory::read_source_pin(&history.0, authority)
+        .unwrap()
+        .unwrap();
+    assert!(retained.remember(&previous).unwrap());
+
+    let message_for = |revision: &StoredSourcePin, pin: TrustedSourcePin| {
+        SourcePinReplacement {
+            pin,
+            authorisation: authority_signer
+                .sign(&source_pin_replacement_transcript(revision, &pin)),
+        }
+        .to_bytes()
+    };
+    let (staged, last_revision) = history
+        .stage_source_pin_replacement(
+            &previous,
+            &message_for(&previous, replacement_pin),
+            &retained,
+        )
+        .unwrap()
+        .expect("the last generation is available");
+    assert_eq!(last_revision.generation, i64::MAX);
+    staged.commit().unwrap();
+
+    assert!(history
+        .stage_source_pin_replacement(
+            &last_revision,
+            &message_for(&last_revision, original_pin),
+            &retained,
+        )
+        .is_err());
+    drop(history);
+    drop(retained);
+    let history = CheckpointHistory::open(&history_path);
+    let retained = RetainedPinRevisions::open(&retained_path).unwrap();
+    assert_eq!(
+        CheckpointHistory::read_source_pin_generation(&history.0, authority).unwrap(),
+        Some(i64::MAX)
+    );
+    assert!(
+        CheckpointHistory::read_source_pin(&history.0, authority)
+            .unwrap()
+            .as_ref()
+            == Some(&last_revision)
+    );
+    assert!(retained.read(authority).unwrap().as_ref() == Some(&last_revision));
+
+    let receiver = HandoffReceiver::start_from_history(
+        &history,
+        authority,
+        &last_revision,
+        replacement_source,
+        Instant::now() + Duration::from_secs(60),
+    )
+    .expect("the last source pin can still start a handoff");
+    assert!(receiver.request().is_some());
+}
+
+#[test]
 fn provisioning_retries_when_the_source_pin_write_differs() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("destination.sqlite");
