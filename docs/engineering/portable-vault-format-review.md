@@ -1265,6 +1265,22 @@ staging assertion. Removing the revision check at handoff start failed
 the final assertion.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
+### Retained pin store faults during replacement
+
+The host test makes the retained pin store unavailable in two ways
+while a signed replacement is staged. In one, the retained table is
+renamed so it cannot be read. In the other, a second connection holds
+the write lock on the retained store with a zero busy timeout, which
+leaves reads working but blocks the write. In both cases staging
+returns an error, and history keeps its previous pin and generation
+counter. After the fault is removed, the same signed replacement is
+staged at the next generation and both stores record it.
+
+Treating a failed retained read as no retained revision made the
+unreadable store case fail. Treating a failed retained write as
+success made the writer lock case fail.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
 ### Malformed source key replacement messages
 
 The host test feeds the replacement staging step seven bad messages.

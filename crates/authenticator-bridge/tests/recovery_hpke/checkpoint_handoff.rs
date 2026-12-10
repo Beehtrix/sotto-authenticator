@@ -1867,6 +1867,114 @@ fn check_replacement_retry_after_pin_write_mismatch(fault: SourcePinWriteFault) 
             == Some(&stored)
     );
 }
+#[test]
+fn replacement_retries_when_the_retained_pin_store_cannot_be_read() {
+    check_replacement_retry_after_retained_store_fault(RetainedStoreFault::Unreadable);
+}
+
+#[test]
+fn replacement_retries_when_a_writer_locks_the_retained_pin_store() {
+    check_replacement_retry_after_retained_store_fault(RetainedStoreFault::WriterLock);
+}
+
+enum RetainedStoreFault {
+    Unreadable,
+    WriterLock,
+}
+
+fn check_replacement_retry_after_retained_store_fault(fault: RetainedStoreFault) {
+    let directory = tempfile::tempdir().unwrap();
+    let history_path = directory.path().join("destination.sqlite");
+    let retained_path = directory.path().join(RETAINED_PINS_FILE_NAME);
+    let mut history = CheckpointHistory::open(&history_path);
+    let retained = RetainedPinRevisions::open(&retained_path).unwrap();
+    retained
+        .0
+        .execute_batch("PRAGMA journal_mode = DELETE")
+        .unwrap();
+    retained.0.busy_timeout(Duration::ZERO).unwrap();
+    let authority_signer = fixture_authority();
+    let authority = authority_signer.verifying_key();
+    let source = SigningKey::from_bytes(&[0x41; 32]).verifying_key();
+    let replacement_source = SigningKey::from_bytes(&[0x42; 32]).verifying_key();
+    let previous = history
+        .provision_source_pin(&TrustedSourcePin::for_source(authority, &source))
+        .unwrap();
+    assert!(retained.remember(&previous).unwrap());
+    let pin = TrustedSourcePin::for_source(authority, &replacement_source);
+    let message = SourcePinReplacement {
+        pin,
+        authorisation: authority_signer.sign(&source_pin_replacement_transcript(&previous, &pin)),
+    }
+    .to_bytes();
+
+    // Keep the fault connections open so the lock or rename lasts until the retry.
+    let rename_connection = Connection::open(&retained_path).unwrap();
+    let mut lock_connection = Connection::open(&retained_path).unwrap();
+    lock_connection.busy_timeout(Duration::ZERO).unwrap();
+    let writer_lock = match fault {
+        RetainedStoreFault::Unreadable => {
+            rename_connection
+                .execute_batch("ALTER TABLE retained_handoff_pins RENAME TO moved_pins")
+                .unwrap();
+            None
+        }
+        RetainedStoreFault::WriterLock => Some(
+            lock_connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .unwrap(),
+        ),
+    };
+    match fault {
+        RetainedStoreFault::Unreadable => assert!(retained.read(authority).is_err()),
+        // A writer lock leaves the retained table readable, so only the write is blocked.
+        RetainedStoreFault::WriterLock => {
+            assert!(retained.read(authority).unwrap().as_ref() == Some(&previous));
+        }
+    }
+    assert!(
+        history
+            .stage_source_pin_replacement(&previous, &message, &retained)
+            .is_err(),
+        "a retained store fault must stop the replacement"
+    );
+    assert_eq!(
+        CheckpointHistory::read_source_pin_generation(&history.0, authority).unwrap(),
+        Some(previous.generation)
+    );
+    assert!(
+        CheckpointHistory::read_source_pin(&history.0, authority)
+            .unwrap()
+            .as_ref()
+            == Some(&previous)
+    );
+
+    match writer_lock {
+        Some(lock) => lock.rollback().unwrap(),
+        None => rename_connection
+            .execute_batch("ALTER TABLE moved_pins RENAME TO retained_handoff_pins")
+            .unwrap(),
+    }
+    assert!(retained.read(authority).unwrap().as_ref() == Some(&previous));
+    let (retry, stored) = history
+        .stage_source_pin_replacement(&previous, &message, &retained)
+        .unwrap()
+        .expect("the same signed replacement can be retried");
+    assert!(stored.pin == pin);
+    assert_eq!(stored.generation, previous.generation + 1);
+    retry.commit().unwrap();
+    assert_eq!(
+        CheckpointHistory::read_source_pin_generation(&history.0, authority).unwrap(),
+        Some(stored.generation)
+    );
+    assert!(retained.read(authority).unwrap().as_ref() == Some(&stored));
+    assert!(
+        CheckpointHistory::read_source_pin(&history.0, authority)
+            .unwrap()
+            .as_ref()
+            == Some(&stored)
+    );
+}
 
 #[test]
 fn interrupted_source_key_replacement_requires_a_matching_retry() {
