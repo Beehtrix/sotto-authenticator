@@ -1082,6 +1082,18 @@ the same signed reply succeeds and both databases reopen at the newer
 checkpoint.
 [Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
 
+### Checkpoint handoff with WAL readers
+
+The host test opens read transactions on both stores in WAL mode
+and reads the previous checkpoint from each. The receiver then
+commits the newer checkpoint while both readers keep their earlier
+snapshots. After ending the read transactions, both connections
+read the newer checkpoint.
+
+Switching the fixture to rollback journalling made the reader
+block the retained commit and failed the test.
+[Rust handoff test](../../crates/authenticator-bridge/tests/recovery_hpke/checkpoint_handoff.rs)
+
 ### Checkpoint writes rejected by SQLite
 
 The host tests use a SQLite trigger to reject the checkpoint update

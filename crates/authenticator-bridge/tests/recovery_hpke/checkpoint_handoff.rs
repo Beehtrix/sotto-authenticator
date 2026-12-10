@@ -2164,6 +2164,91 @@ fn interrupt_retained_checkpoint_handoff_writer() {
 }
 
 #[test]
+fn handoff_commits_in_wal_mode_while_readers_hold_both_snapshots() {
+    let directory = tempfile::tempdir().unwrap();
+    let history_path = directory.path().join("destination.sqlite");
+    let retained_path = directory.path().join(RETAINED_CHECKPOINTS_FILE_NAME);
+    let mut origin = CheckpointHistory::open(&directory.path().join("source.sqlite"));
+    let mut history = CheckpointHistory::open(&history_path);
+    let mut retained = CheckpointHistory::open(&retained_path);
+    let authority_signer = fixture_authority();
+    let authority = authority_signer.verifying_key();
+    let source_signer = SigningKey::from_bytes(&[0x41; 32]);
+    let source = source_signer.verifying_key();
+    let (_, current) = shared_revocation_checkpoint();
+    let previous = signed_at(&current, current.sequence - 1, &authority_signer);
+    let previous_identity = previous.verify(&authority, None).unwrap();
+    let journal_mode = "wal";
+    for store in [&mut history, &mut retained] {
+        let active_mode = store
+            .0
+            .pragma_update_and_check(None, "journal_mode", journal_mode, |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap();
+        assert_eq!(active_mode, journal_mode);
+        store.0.busy_timeout(Duration::ZERO).unwrap();
+        assert_eq!(store.remember(&authority, &previous), Ok(true));
+    }
+    let revision = history
+        .provision_source_pin(&TrustedSourcePin::for_source(authority, &source))
+        .unwrap();
+    assert_eq!(origin.remember(&authority, &current), Ok(true));
+
+    let mut readers = [
+        CheckpointHistory::open(&history_path),
+        CheckpointHistory::open(&retained_path),
+    ];
+    let snapshots = readers
+        .each_mut()
+        .map(|reader| reader.0.transaction().unwrap());
+    // Read each snapshot before handoff so both readers hold the earlier view.
+    for snapshot in &snapshots {
+        assert_eq!(
+            CheckpointHistory::read(snapshot, &authority),
+            Some(previous_identity)
+        );
+    }
+
+    let received_at = Instant::now();
+    let mut receiver = HandoffReceiver::start_from_history(
+        &history,
+        authority,
+        &revision,
+        source,
+        received_at + Duration::from_secs(60),
+    )
+    .unwrap();
+    let offer =
+        CheckpointHandoff::issue(receiver.request().unwrap(), &origin, &source_signer).unwrap();
+    let response = offer.to_bytes_with_checkpoint(&current).unwrap();
+    assert_eq!(
+        receiver.accept_response_with_retained_history(
+            &response,
+            &revision,
+            Some(&mut retained),
+            received_at,
+            &mut history
+        ),
+        Ok(true)
+    );
+    assert!(receiver.request().is_none());
+    assert_eq!(history.recorded(&authority), Some(offer.checkpoint));
+    assert_eq!(retained.recorded(&authority), Some(offer.checkpoint));
+
+    for snapshot in snapshots {
+        assert_eq!(
+            CheckpointHistory::read(&snapshot, &authority),
+            Some(previous_identity)
+        );
+        snapshot.commit().unwrap();
+    }
+    for reader in &readers {
+        assert_eq!(reader.recorded(&authority), Some(offer.checkpoint));
+    }
+}
+
+#[test]
 fn handoff_can_retry_when_a_reader_blocks_the_retained_checkpoint_commit() {
     check_handoff_retry_after_store_lock(HandoffStoreLock::RetainedReader);
 }
