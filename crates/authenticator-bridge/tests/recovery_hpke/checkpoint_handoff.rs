@@ -272,8 +272,10 @@ impl CheckpointHistory {
             params![authority.as_bytes()],
         )?;
         let staged = Self::insert_source_pin(&tx, replacement)?;
-        // Check the stored pin before advancing the separate retained revision.
-        if Self::read_source_pin(&tx, authority)?.as_ref() != Some(&staged) {
+        // Check the pin and its counter before advancing the separate retained revision.
+        if Self::read_source_pin(&tx, authority)?.as_ref() != Some(&staged)
+            || Self::read_source_pin_generation(&tx, authority)? != Some(staged.generation)
+        {
             return Ok(None);
         }
 
@@ -288,6 +290,19 @@ impl CheckpointHistory {
             _ => return Ok(None),
         }
         Ok(Some((tx, staged)))
+    }
+
+    fn read_source_pin_generation(
+        connection: &Connection,
+        authority: VerifyingKey,
+    ) -> rusqlite::Result<Option<i64>> {
+        connection
+            .query_row(
+                "SELECT generation FROM trusted_handoff_source_generations WHERE authority = ?1",
+                params![authority.as_bytes()],
+                |row| row.get(0),
+            )
+            .optional()
     }
 
     fn read_source_pin(
@@ -1359,20 +1374,26 @@ fn source_key_replacement_requires_authorisation_for_the_exact_revision() {
 
 #[test]
 fn replacement_retries_when_the_staged_source_pin_differs() {
-    check_replacement_retry_after_pin_write_mismatch(SourcePinStore::History);
+    check_replacement_retry_after_pin_write_mismatch(SourcePinWriteFault::HistoryPin);
 }
 
 #[test]
 fn replacement_retries_when_the_retained_source_pin_differs() {
-    check_replacement_retry_after_pin_write_mismatch(SourcePinStore::Retained);
+    check_replacement_retry_after_pin_write_mismatch(SourcePinWriteFault::RetainedPin);
 }
 
-enum SourcePinStore {
-    History,
-    Retained,
+#[test]
+fn replacement_retries_when_the_pin_generation_counter_differs() {
+    check_replacement_retry_after_pin_write_mismatch(SourcePinWriteFault::HistoryGeneration);
 }
 
-fn check_replacement_retry_after_pin_write_mismatch(store: SourcePinStore) {
+enum SourcePinWriteFault {
+    HistoryPin,
+    RetainedPin,
+    HistoryGeneration,
+}
+
+fn check_replacement_retry_after_pin_write_mismatch(fault: SourcePinWriteFault) {
     let directory = tempfile::tempdir().unwrap();
     let history_path = directory.path().join("destination.sqlite");
     let retained_path = directory.path().join(RETAINED_PINS_FILE_NAME);
@@ -1393,18 +1414,25 @@ fn check_replacement_retry_after_pin_write_mismatch(store: SourcePinStore) {
     }
     .to_bytes();
 
-    let (path, trigger) = match store {
-        SourcePinStore::History => (
+    let (path, trigger) = match fault {
+        SourcePinWriteFault::HistoryPin => (
             &history_path,
             "CREATE TRIGGER change_source_pin AFTER INSERT ON trusted_handoff_sources
              BEGIN UPDATE trusted_handoff_sources SET thumbprint = zeroblob(32)
              WHERE authority = NEW.authority; END;",
         ),
-        SourcePinStore::Retained => (
+        SourcePinWriteFault::RetainedPin => (
             &retained_path,
             "CREATE TRIGGER change_source_pin AFTER UPDATE ON retained_handoff_pins
              WHEN NEW.thumbprint != zeroblob(32)
              BEGIN UPDATE retained_handoff_pins SET thumbprint = zeroblob(32)
+             WHERE authority = NEW.authority; END;",
+        ),
+        SourcePinWriteFault::HistoryGeneration => (
+            &history_path,
+            "CREATE TRIGGER change_source_pin AFTER UPDATE ON trusted_handoff_source_generations
+             WHEN NEW.generation > OLD.generation
+             BEGIN UPDATE trusted_handoff_source_generations SET generation = OLD.generation
              WHERE authority = NEW.authority; END;",
         ),
     };
@@ -1415,7 +1443,11 @@ fn check_replacement_retry_after_pin_write_mismatch(store: SourcePinStore) {
             .stage_source_pin_replacement(&previous, &message, &retained)
             .unwrap()
             .is_none(),
-        "a stored pin mismatch must stop replacement"
+        "a source pin write mismatch must stop replacement"
+    );
+    assert_eq!(
+        CheckpointHistory::read_source_pin_generation(&history.0, authority).unwrap(),
+        Some(previous.generation)
     );
     assert!(retained.read(authority).unwrap().as_ref() == Some(&previous));
     assert!(
@@ -1435,6 +1467,10 @@ fn check_replacement_retry_after_pin_write_mismatch(store: SourcePinStore) {
     assert!(stored.pin == pin);
     assert_eq!(stored.generation, previous.generation + 1);
     retry.commit().unwrap();
+    assert_eq!(
+        CheckpointHistory::read_source_pin_generation(&history.0, authority).unwrap(),
+        Some(stored.generation)
+    );
     assert!(retained.read(authority).unwrap().as_ref() == Some(&stored));
     assert!(
         CheckpointHistory::read_source_pin(&history.0, authority)

@@ -1185,6 +1185,12 @@ transaction rolls back and the history transaction stays uncommitted.
 The host test confirms that both stores keep the previous revision and
 the same signed replacement succeeds after the trigger is removed.
 
+The history readback also checks the separate generation counter. A
+trigger that undid the counter increment previously let the new pin
+proceed with an older counter. The test now checks that the failed
+attempt preserves both revisions and the counter, then retries the
+same signed replacement and verifies that the counter advances once.
+
 A child writer stages the signed replacement, flushes uncommitted
 history pages and exits. On reopening, SQLite recovers the previous
 history pin and the retained store still holds the replacement. The
