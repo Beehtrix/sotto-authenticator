@@ -73,20 +73,51 @@ const rewrappedDataKey = unwrapDataKey(replaced);
 assert.deepEqual(rewrappedDataKey, dataKey);
 
 // OpenSSL words a GCM tag mismatch differently across versions: 3.x says
-// "Unsupported state or unable to authenticate data", 4.x says "bad decrypt".
-// Both mean the payload was rejected; any other error must still fail the check.
-const authenticationFailure = /^(?:Unsupported state or unable to authenticate data|bad decrypt)$/i;
+// "Unsupported state or unable to authenticate data", 4.x says "bad decrypt"
+// and prefixes the message with "error:<hex>:<library>::". Node on 4.x also
+// sets code ERR_OSSL_BAD_DECRYPT and reason "bad decrypt". Every shape means
+// the payload was rejected; any other error must still fail the check.
+const authenticationFailure =
+  /^(?:Unsupported state or unable to authenticate data|bad decrypt|error:[0-9a-f]+:[^:]+::bad decrypt)$/i;
 function isAuthenticationFailure(error) {
-  return error instanceof Error && authenticationFailure.test(error.message);
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  if (error.code === 'ERR_OSSL_BAD_DECRYPT') {
+    return true;
+  }
+  if (typeof error.reason === 'string' && /^bad decrypt$/i.test(error.reason)) {
+    return true;
+  }
+  return authenticationFailure.test(error.message);
 }
 assert.equal(isAuthenticationFailure(new Error('bad decrypt')), true);
 assert.equal(
   isAuthenticationFailure(new Error('Unsupported state or unable to authenticate data')),
   true,
 );
+assert.equal(
+  isAuthenticationFailure(new Error('error:1C800064:Provider routines::bad decrypt')),
+  true,
+);
+assert.equal(
+  isAuthenticationFailure(
+    Object.assign(new Error('decryption failed'), { code: 'ERR_OSSL_BAD_DECRYPT' }),
+  ),
+  true,
+);
+assert.equal(
+  isAuthenticationFailure(Object.assign(new Error('unsupported state'), { reason: 'bad decrypt' })),
+  true,
+);
 assert.equal(isAuthenticationFailure(new TypeError('unrelated failure')), false);
 assert.equal(isAuthenticationFailure(new Error('unrelated bad decrypt failure')), false);
+assert.equal(
+  isAuthenticationFailure(new Error('error:1C800064:Provider routines::decryption failed')),
+  false,
+);
 assert.equal(isAuthenticationFailure({ message: 'bad decrypt' }), false);
+assert.equal(isAuthenticationFailure({ code: 'ERR_OSSL_BAD_DECRYPT' }), false);
 assert.throws(() => openPayload(rewrappedDataKey, replaced), isAuthenticationFailure);
 console.log('Payload authentication rejected the substituted wrapping record.');
 
